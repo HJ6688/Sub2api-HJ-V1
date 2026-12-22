@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -14,10 +15,25 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type SupplierHandler struct{ svc *supplier.Service }
+type SupplierHandler struct {
+	stableKey bool
+	svc       *supplier.Service
+	openai    *service.OpenAIOAuthService
+	claude    *service.OAuthService
+	gemini    *service.GeminiOAuthService
+	auth      supplierSessions
+}
 
-func NewSupplierHandler(db *sql.DB, ent *dbent.Client, admin service.AdminService, accounts service.AccountRepository, secrets service.SecretEncryptor) *SupplierHandler {
-	return &SupplierHandler{svc: supplier.New(db, ent, admin, accounts, secrets)}
+func NewSupplierHandler(db *sql.DB, ent *dbent.Client, admin service.AdminService, accounts service.AccountRepository, secrets service.SecretEncryptor, openai *service.OpenAIOAuthService, claude *service.OAuthService, gemini *service.GeminiOAuthService, tests *service.AccountTestService, cfg *config.Config) *SupplierHandler {
+	return &SupplierHandler{stableKey: cfg != nil && cfg.Totp.EncryptionKeyConfigured, svc: supplier.New(db, ent, admin, accounts, secrets).WithProbe(tests).WithGateways(supplier.ConfiguredGateways()), openai: openai, claude: claude, gemini: gemini}
+}
+
+func (h *SupplierHandler) storageReady(c *gin.Context) bool {
+	if h.stableKey {
+		return true
+	}
+	response.Error(c, 503, "Supplier hosting requires a persistent TOTP_ENCRYPTION_KEY")
+	return false
 }
 
 func supplierResult(c *gin.Context, value any, err error) {
@@ -32,10 +48,12 @@ func supplierResult(c *gin.Context, value any, err error) {
 		response.Error(c, 404, "Supplier resource not found")
 	case errors.Is(err, supplier.ErrConflict):
 		response.Error(c, 409, "State, duplicate credential or operation ID conflict; refresh and check the existing record")
+	case errors.Is(err, supplier.ErrPayoutUnavailable):
+		response.Error(c, 409, "Payout channel unavailable or merchant changed")
 	case errors.Is(err, supplier.ErrFunds):
 		response.Error(c, 409, "Insufficient available funds or supplier wallet frozen")
 	default:
-		response.ErrorFrom(c, err)
+		response.Error(c, http.StatusInternalServerError, "Supplier operation failed")
 	}
 }
 
@@ -79,8 +97,14 @@ func (h *SupplierHandler) Summary(c *gin.Context) {
 	supplierResult(c, data, err)
 }
 func (h *SupplierHandler) Submit(c *gin.Context) {
+	if !h.storageReady(c) {
+		return
+	}
 	var in supplier.Submission
 	if !supplierBind(c, &in) {
+		return
+	}
+	if !h.resolveSupplierOAuth(c, &in) {
 		return
 	}
 	id, err := h.svc.Submit(c.Request.Context(), supplierActor(c), in)
@@ -127,6 +151,9 @@ func (h *SupplierHandler) accountState(c *gin.Context, admin bool) {
 	supplierResult(c, gin.H{"id": id}, h.svc.ChangeAccountState(c.Request.Context(), supplierActor(c), id, in.Action, admin))
 }
 func (h *SupplierHandler) Withdraw(c *gin.Context) {
+	if !h.storageReady(c) {
+		return
+	}
 	var in supplier.WithdrawalRequest
 	if !supplierBind(c, &in) {
 		return
@@ -146,7 +173,7 @@ func (h *SupplierHandler) CancelWithdrawal(c *gin.Context) {
 	if !ok {
 		return
 	}
-	supplierResult(c, gin.H{"id": id}, h.svc.ChangeWithdrawal(c.Request.Context(), supplierActor(c), id, "cancel", "", "", false))
+	supplierResult(c, gin.H{"id": id}, h.svc.ChangeWithdrawal(c.Request.Context(), supplierActor(c), id, "cancel", "", false))
 }
 func (h *SupplierHandler) ReviewWithdrawal(c *gin.Context) {
 	id, ok := supplierID(c)
@@ -154,14 +181,13 @@ func (h *SupplierHandler) ReviewWithdrawal(c *gin.Context) {
 		return
 	}
 	var in struct {
-		Action    string `json:"action"`
-		Note      string `json:"note"`
-		Reference string `json:"payment_reference"`
+		Action string `json:"action"`
+		Note   string `json:"note"`
 	}
 	if !supplierBind(c, &in) {
 		return
 	}
-	supplierResult(c, gin.H{"id": id}, h.svc.ChangeWithdrawal(c.Request.Context(), supplierActor(c), id, in.Action, in.Note, in.Reference, true))
+	supplierResult(c, gin.H{"id": id}, h.svc.ChangeWithdrawal(c.Request.Context(), supplierActor(c), id, in.Action, in.Note, true))
 }
 func (h *SupplierHandler) PayoutDetails(c *gin.Context) {
 	id, ok := supplierID(c)
@@ -206,6 +232,9 @@ func (h *SupplierHandler) Audit(c *gin.Context) {
 }
 
 func (h *SupplierHandler) ReplaceCredentials(c *gin.Context) {
+	if !h.storageReady(c) {
+		return
+	}
 	id, ok := supplierID(c)
 	if !ok {
 		return
@@ -214,5 +243,59 @@ func (h *SupplierHandler) ReplaceCredentials(c *gin.Context) {
 	if !supplierBind(c, &in) {
 		return
 	}
+	if !h.resolveSupplierOAuth(c, &in) {
+		return
+	}
 	supplierResult(c, gin.H{"id": id}, h.svc.ReplaceCredentials(c.Request.Context(), supplierActor(c), id, in))
+}
+
+func (h *SupplierHandler) Rules(c *gin.Context) {
+	data, err := h.svc.Rules(c.Request.Context())
+	supplierResult(c, gin.H{"items": data}, err)
+}
+func (h *SupplierHandler) SaveRule(c *gin.Context) {
+	var in supplier.Rule
+	if !supplierBind(c, &in) {
+		return
+	}
+	supplierResult(c, gin.H{"platform": in.Platform}, h.svc.SaveRule(c.Request.Context(), supplierActor(c), in))
+}
+
+func (h *SupplierHandler) StartReconciliation() func() { return h.svc.StartReconciliation() }
+func (h *SupplierHandler) Settings(c *gin.Context) {
+	data, err := h.svc.Settings(c.Request.Context())
+	if err == nil {
+		cfg, ok := supplierWechatConfig()
+		data.WechatOAuth = ok && h.stableKey
+		if ok {
+			data.WechatBound, err = h.svc.WechatBound(c.Request.Context(), supplierActor(c), cfg.appID)
+		}
+	}
+	supplierResult(c, data, err)
+}
+func (h *SupplierHandler) SaveSettings(c *gin.Context) {
+	var in supplier.Settings
+	if !supplierBind(c, &in) {
+		return
+	}
+	supplierResult(c, gin.H{"saved": true}, h.svc.SaveSettings(c.Request.Context(), supplierActor(c), in))
+}
+func (h *SupplierHandler) Quote(c *gin.Context) {
+	var in struct {
+		Amount string `json:"amount"`
+	}
+	if !supplierBind(c, &in) {
+		return
+	}
+	data, err := h.svc.Quote(c.Request.Context(), in.Amount)
+	supplierResult(c, data, err)
+}
+func (h *SupplierHandler) Confirmation(c *gin.Context) {
+	id, ok := supplierID(c)
+	if !ok {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	data, err := h.svc.Confirmation(c.Request.Context(), supplierActor(c), id)
+	supplierResult(c, data, err)
 }

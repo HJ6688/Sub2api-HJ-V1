@@ -91,12 +91,8 @@ func (r *usageBillingRepository) ApplyBatch(ctx context.Context, cmds []*service
 	}
 
 	if r.settleSupplier != nil {
-		for i, cmd := range cmds {
-			if applied[i] {
-				if err := r.settleSupplier(ctx, tx, cmd, outcomes[i].Result); err != nil {
-					return nil, err
-				}
-			}
+		if err := r.settleSupplier(ctx, tx, cmds, outcomes); err != nil {
+			return nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {

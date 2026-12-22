@@ -91,11 +91,12 @@ func providePluginHostInfo(buildInfo handler.BuildInfo) service.PluginHostInfo {
 	}
 }
 
-func provideCleanupFromLifecycle(lifecycle *AppLifecycle) func() {
+func provideCleanupFromLifecycle(lifecycle *AppLifecycle, suppliers *handler.SupplierHandler) func() {
 	if lifecycle == nil || lifecycle.Cleanup == nil {
 		return func() {}
 	}
-	return lifecycle.Cleanup
+	stop := suppliers.StartReconciliation()
+	return func() { stop(); lifecycle.Cleanup() }
 }
 
 func provideCleanup(

@@ -14,12 +14,18 @@ import (
 	"github.com/lib/pq"
 )
 
+func validTerms(in Review) bool {
+	return !(in.ShareBPS < 0 || in.ShareBPS > 10000 || in.SubscriptionShareBPS < 0 || in.SubscriptionShareBPS > 10000 || in.HoldDays < 0 || in.HoldDays > 90 || len(in.GroupIDs) == 0 || len(in.GroupIDs) > 100 || in.Concurrency < 1 || in.Concurrency > 100 || in.Priority < 0 || in.Priority > 10000 || (in.ProxyID != nil && *in.ProxyID < 1))
+}
+
 type Service struct {
 	db       *sql.DB
 	ent      *dbent.Client
 	admin    service.AdminService
 	accounts service.AccountRepository
 	secrets  service.SecretEncryptor
+	probe    accountProbe
+	gateways map[string]Gateway
 }
 
 func New(db *sql.DB, ent *dbent.Client, admin service.AdminService, accounts service.AccountRepository, secrets service.SecretEncryptor) *Service {
@@ -90,15 +96,25 @@ func (s *Service) Submit(ctx context.Context, owner int64, in Submission) (int64
 	if err = audit(ctx, tx, owner, owner, "account.submit", id, map[string]any{"platform": in.Platform}); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	s.tryAdmission(ctx, owner, id)
+	return id, nil
 }
 
 // Native creation, group binding, ownership and audit either all commit or all roll back.
 func (s *Service) ReviewAccount(ctx context.Context, actor, id int64, in Review) error {
+	return s.reviewAccount(ctx, actor, id, in, nil)
+}
+
+func (s *Service) reviewAccount(ctx context.Context, actor, id int64, in Review, check *admission) error {
 	if len(in.Note) > 1000 || (in.Action != "approve" && in.Action != "reject") {
 		return ErrInvalid
 	}
-	if in.Action == "approve" && (in.ShareBPS < 0 || in.ShareBPS > 10000 || in.SubscriptionShareBPS < 0 || in.SubscriptionShareBPS > 10000 || in.HoldDays < 0 || in.HoldDays > 90 || len(in.GroupIDs) == 0 || len(in.GroupIDs) > 100 || in.Concurrency < 1 || in.Concurrency > 100 || in.Priority < 0 || in.Priority > 10000) {
+	in.ShareBPS = SupplierBPS
+	in.SubscriptionShareBPS = SupplierBPS
+	if in.Action == "approve" && !validTerms(in) {
 		return ErrInvalid
 	}
 	tx, err := s.ent.Tx(ctx)
@@ -107,18 +123,22 @@ func (s *Service) ReviewAccount(ctx context.Context, actor, id int64, in Review)
 	}
 	defer tx.Rollback()
 	txctx := dbent.NewTxContext(ctx, tx)
-	rows, err := tx.Client().QueryContext(txctx, `SELECT supplier_id,name,platform,account_type,state,credentials_encrypted,account_id FROM hj_supplier_accounts WHERE id=$1 FOR UPDATE`, id)
+	rows, err := tx.Client().QueryContext(txctx, `SELECT supplier_id,name,platform,account_type,state,credentials_encrypted,account_id,check_revision FROM hj_supplier_accounts WHERE id=$1 FOR UPDATE`, id)
 	if err != nil {
 		return err
 	}
 	var owner int64
 	var existingNative sql.NullInt64
+	var revision int64
 	var name, platform, kind, state, encrypted string
 	if !rows.Next() {
 		rows.Close()
+		if e := rows.Err(); e != nil {
+			return e
+		}
 		return ErrNotFound
 	}
-	err = rows.Scan(&owner, &name, &platform, &kind, &state, &encrypted, &existingNative)
+	err = rows.Scan(&owner, &name, &platform, &kind, &state, &encrypted, &existingNative, &revision)
 	rows.Close()
 	if err != nil {
 		return err
@@ -126,11 +146,28 @@ func (s *Service) ReviewAccount(ctx context.Context, actor, id int64, in Review)
 	if state != "pending" {
 		return ErrConflict
 	}
+	mode := "manual"
+	if check != nil {
+		if check.version != revision || check.owner != owner || check.encrypted != encrypted {
+			return ErrConflict
+		}
+		if err = check.current(txctx, tx.Client(), platform); err != nil {
+			return err
+		}
+		mode = "passed"
+	}
 	var nativeID int64
 	if in.Action == "approve" {
 		// The group list and proxy are exclusively administrator supplied.
 		for _, gid := range in.GroupIDs {
 			if gid <= 0 {
+				return ErrInvalid
+			}
+			group, e := s.admin.GetGroup(txctx, gid)
+			if e != nil {
+				return e
+			}
+			if group == nil || !group.IsActive() || group.Platform != platform {
 				return ErrInvalid
 			}
 		}
@@ -159,9 +196,9 @@ func (s *Service) ReviewAccount(ctx context.Context, actor, id int64, in Review)
 			return e
 		}
 		nativeID = native.ID
-		_, err = tx.Client().ExecContext(txctx, `UPDATE hj_supplier_accounts SET account_id=$2,state='active',credentials_encrypted='',share_bps=$3,
+		_, err = tx.Client().ExecContext(txctx, `UPDATE hj_supplier_accounts SET account_id=$2,state='active',check_result=$8,admin_paused=false,credentials_encrypted='',share_bps=$3,
           subscription_share_bps=$4,hold_days=$5,review_note=$6,reviewed_by=$7,activated_at=NOW(),updated_at=NOW() WHERE id=$1`,
-			id, nativeID, in.ShareBPS, in.SubscriptionShareBPS, in.HoldDays, in.Note, actor)
+			id, nativeID, in.ShareBPS, in.SubscriptionShareBPS, in.HoldDays, in.Note, actor, mode)
 		if err == nil {
 			err = s.accounts.SetSchedulable(txctx, nativeID, true)
 		}
@@ -169,29 +206,29 @@ func (s *Service) ReviewAccount(ctx context.Context, actor, id int64, in Review)
 		if strings.TrimSpace(in.Note) == "" {
 			return ErrInvalid
 		}
-		_, err = tx.Client().ExecContext(txctx, `UPDATE hj_supplier_accounts SET state=CASE WHEN account_id IS NULL THEN 'rejected' ELSE 'paused' END,credentials_encrypted='',review_note=$2,reviewed_by=$3,updated_at=NOW() WHERE id=$1`, id, in.Note, actor)
+		_, err = tx.Client().ExecContext(txctx, `UPDATE hj_supplier_accounts SET admin_paused=(account_id IS NOT NULL),check_result='manual',state=CASE WHEN account_id IS NULL THEN 'rejected' ELSE 'paused' END,credentials_encrypted='',review_note=$2,reviewed_by=$3,updated_at=NOW() WHERE id=$1`, id, in.Note, actor)
 	}
 	if err != nil {
 		return err
 	}
-	if err = audit(txctx, tx.Client(), actor, owner, "account."+in.Action, id, map[string]any{"native_account_id": nativeID, "share_bps": in.ShareBPS, "subscription_share_bps": in.SubscriptionShareBPS, "hold_days": in.HoldDays, "note": in.Note}); err != nil {
+	if err = audit(txctx, tx.Client(), actor, owner, "account."+in.Action, id, map[string]any{"admission": mode, "group_ids": in.GroupIDs, "native_account_id": nativeID, "share_bps": in.ShareBPS, "subscription_share_bps": in.SubscriptionShareBPS, "hold_days": in.HoldDays, "note": in.Note}); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.publish(ctx, nativeID)
+	s.publish(ctx, nativeID, false)
 	return nil
 }
 
-func (s *Service) publish(ctx context.Context, id int64) {
+func (s *Service) publish(ctx context.Context, id int64, deleted bool) {
 	if id <= 0 {
 		return
 	}
 	if repo, ok := s.accounts.(interface {
 		ScopedAdminCommitted(context.Context, int64, bool)
 	}); ok {
-		repo.ScopedAdminCommitted(ctx, id, false)
+		repo.ScopedAdminCommitted(ctx, id, deleted)
 	}
 }
 
@@ -205,18 +242,22 @@ func (s *Service) ChangeAccountState(ctx context.Context, actor, id int64, actio
 	}
 	defer tx.Rollback()
 	txctx := dbent.NewTxContext(ctx, tx)
-	rows, err := tx.Client().QueryContext(txctx, `SELECT supplier_id,account_id,state FROM hj_supplier_accounts WHERE id=$1 AND ($2 OR supplier_id=$3) FOR UPDATE`, id, admin, actor)
+	rows, err := tx.Client().QueryContext(txctx, `SELECT supplier_id,account_id,state,admin_paused FROM hj_supplier_accounts WHERE id=$1 AND ($2 OR supplier_id=$3) FOR UPDATE`, id, admin, actor)
 	if err != nil {
 		return err
 	}
 	var owner int64
 	var native sql.NullInt64
 	var state string
+	var blocked bool
 	if !rows.Next() {
 		rows.Close()
+		if e := rows.Err(); e != nil {
+			return e
+		}
 		return ErrNotFound
 	}
-	err = rows.Scan(&owner, &native, &state)
+	err = rows.Scan(&owner, &native, &state, &blocked)
 	rows.Close()
 	if err != nil {
 		return err
@@ -228,16 +269,28 @@ func (s *Service) ChangeAccountState(ctx context.Context, actor, id int64, actio
 	if action == "retire" {
 		target = "retired"
 	}
-	if state == target {
+	if blocked && !admin && action == "resume" {
+		return ErrConflict
+	}
+	if state == target && !(action == "pause" && admin && !blocked) {
 		return nil
 	}
 	if state == "retired" || state == "rejected" || (state == "pending" && action != "retire") {
 		return ErrConflict
 	}
-	if _, err = tx.Client().ExecContext(txctx, `UPDATE hj_supplier_accounts SET state=$2,credentials_encrypted='',updated_at=NOW() WHERE id=$1`, id, target); err != nil {
+	if _, err = tx.Client().ExecContext(txctx, `UPDATE hj_supplier_accounts SET state=$2,admin_paused=$3,credentials_encrypted='',updated_at=NOW() WHERE id=$1`, id, target, admin && action == "pause"); err != nil {
 		return err
 	}
 	if native.Valid {
+		if !admin && action != "retire" {
+			a, e := s.accounts.GetByID(txctx, native.Int64)
+			if e != nil {
+				return e
+			}
+			if (action == "pause" && (a.Status != service.StatusActive || !a.Schedulable)) || (action == "resume" && a.Status != service.StatusDisabled) {
+				return ErrConflict
+			}
+		}
 		// Set both fields so token refresh cannot silently reactivate a withdrawn account.
 		status := service.StatusDisabled
 		if target == "active" {
@@ -246,7 +299,14 @@ func (s *Service) ChangeAccountState(ctx context.Context, actor, id int64, actio
 		if _, err = s.admin.UpdateAccount(txctx, native.Int64, &service.UpdateAccountInput{Status: status}); err != nil {
 			return err
 		}
-		if err = s.accounts.SetSchedulable(txctx, native.Int64, target == "active"); err != nil {
+		if action == "retire" {
+			if _, err = tx.Client().ExecContext(txctx, `UPDATE accounts SET credentials='{}'::jsonb WHERE id=$1`, native.Int64); err != nil {
+				return err
+			}
+			if err = s.admin.DeleteAccount(txctx, native.Int64); err != nil {
+				return err
+			}
+		} else if err = s.accounts.SetSchedulable(txctx, native.Int64, target == "active"); err != nil {
 			return err
 		}
 	}
@@ -256,7 +316,7 @@ func (s *Service) ChangeAccountState(ctx context.Context, actor, id int64, actio
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.publish(ctx, native.Int64)
+	s.publish(ctx, native.Int64, action == "retire")
 	return nil
 }
 
@@ -264,9 +324,16 @@ func (s *Service) ChangeAccountState(ctx context.Context, actor, id int64, actio
 func (s *Service) Accounts(ctx context.Context, owner int64, admin bool, limit, offset int) ([]map[string]any, error) {
 	return queryJSON(ctx, s.db, `SELECT jsonb_build_object('id',h.id,'supplier_id',h.supplier_id,'account_id',h.account_id,
       'name',h.name,'platform',h.platform,'type',h.account_type,'state',h.state,'share_bps',h.share_bps,
-      'subscription_share_bps',h.subscription_share_bps,'hold_days',h.hold_days,'review_note',h.review_note,
-      'native_status',a.status,'schedulable',a.schedulable,'created_at',h.created_at)
+      'subscription_share_bps',h.subscription_share_bps,'hold_days',(SELECT hold_days FROM hj_supplier_settings),'review_note',h.review_note,
+      'admin_paused',h.admin_paused,'check_result',h.check_result,
+ 'requests',stats.requests,'tokens',stats.tokens,'earned',stats.earned::text,
+ 'native_status',a.status,'schedulable',a.schedulable,'created_at',h.created_at)
       FROM hj_supplier_accounts h LEFT JOIN accounts a ON a.id=h.account_id
+ LEFT JOIN LATERAL (
+ SELECT count(*) requests,COALESCE(sum(e.input_tokens+e.output_tokens+e.cache_tokens),0) tokens,
+ COALESCE(sum(e.amount+COALESCE(r.amount,0)),0) earned
+ FROM hj_supplier_earnings e LEFT JOIN hj_supplier_adjustments r ON r.earning_id=e.id WHERE e.hosting_id=h.id
+ ) stats ON TRUE
       WHERE ($2 OR h.supplier_id=$1) ORDER BY h.id DESC LIMIT $3 OFFSET $4`, owner, admin, limit, offset)
 }
 
@@ -274,7 +341,7 @@ func (s *Service) Earnings(ctx context.Context, owner int64, admin bool, limit, 
 	return queryJSON(ctx, s.db, `SELECT jsonb_build_object('id',e.id,'supplier_id',e.supplier_id,'hosting_id',e.hosting_id,
       'account_name',h.name,'model',e.model,'input_tokens',e.input_tokens,'output_tokens',e.output_tokens,
       'cache_tokens',e.cache_tokens,'image_count',e.image_count,'balance_cost',e.balance_cost::text,
-      'subscription_cost',e.subscription_cost::text,'collected_cost',e.collected_cost::text,'share_bps',e.share_bps,
+      'platform_cost',e.platform_cost::text,'profit',e.profit::text,'platform_share',e.platform_share::text,'basis',e.basis,'subscription_cost',e.subscription_cost::text,'collected_cost',e.collected_cost::text,'share_bps',e.share_bps,
       'subscription_share_bps',e.subscription_share_bps,'amount',e.amount::text,'exclusion',e.exclusion,
       'reversed',EXISTS(SELECT 1 FROM hj_supplier_adjustments r WHERE r.earning_id=e.id),
       'available_at',e.available_at,'created_at',e.created_at)
@@ -308,17 +375,21 @@ func (s *Service) ReplaceCredentials(ctx context.Context, owner, id int64, in Su
 	}
 	defer tx.Rollback()
 	txctx := dbent.NewTxContext(ctx, tx)
-	rows, err := tx.Client().QueryContext(txctx, `SELECT account_id,state,platform,account_type,credential_fingerprint,credentials_encrypted FROM hj_supplier_accounts WHERE id=$1 AND supplier_id=$2 FOR UPDATE`, id, owner)
+	rows, err := tx.Client().QueryContext(txctx, `SELECT account_id,state,platform,account_type,credential_fingerprint,credentials_encrypted,admin_paused FROM hj_supplier_accounts WHERE id=$1 AND supplier_id=$2 FOR UPDATE`, id, owner)
 	if err != nil {
 		return err
 	}
 	var native sql.NullInt64
 	var state, platform, kind, oldFP, oldEncrypted string
+	var blocked bool
 	if !rows.Next() {
 		rows.Close()
+		if e := rows.Err(); e != nil {
+			return e
+		}
 		return ErrNotFound
 	}
-	err = rows.Scan(&native, &state, &platform, &kind, &oldFP, &oldEncrypted)
+	err = rows.Scan(&native, &state, &platform, &kind, &oldFP, &oldEncrypted, &blocked)
 	rows.Close()
 	if err != nil {
 		return err
@@ -336,10 +407,17 @@ func (s *Service) ReplaceCredentials(ctx context.Context, owner, id int64, in Su
 		}
 		return ErrConflict
 	}
-	if !native.Valid || (state != "active" && state != "paused") {
+	if blocked || !native.Valid || (state != "active" && state != "paused") {
 		return ErrConflict
 	}
-	_, err = tx.Client().ExecContext(txctx, `UPDATE hj_supplier_accounts SET state='pending',credentials_encrypted=$2,credential_fingerprint=$3,updated_at=NOW() WHERE id=$1`, id, encrypted, fp)
+	a, e := s.accounts.GetByID(txctx, native.Int64)
+	if e != nil {
+		return e
+	}
+	if (state == "active" && (a.Status != service.StatusActive || !a.Schedulable)) || (state == "paused" && a.Status != service.StatusDisabled) {
+		return ErrConflict
+	}
+	_, err = tx.Client().ExecContext(txctx, `UPDATE hj_supplier_accounts SET state='pending',check_result='manual',check_revision=check_revision+1,credentials_encrypted=$2,credential_fingerprint=$3,updated_at=NOW() WHERE id=$1`, id, encrypted, fp)
 	if err != nil {
 		if p, ok := err.(*pq.Error); ok && p.Code == "23505" {
 			return ErrConflict
@@ -358,6 +436,7 @@ func (s *Service) ReplaceCredentials(ctx context.Context, owner, id int64, in Su
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.publish(ctx, native.Int64)
+	s.publish(ctx, native.Int64, false)
+	s.tryAdmission(ctx, owner, id)
 	return nil
 }

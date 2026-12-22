@@ -397,6 +397,14 @@ func buildUsageBillingCommand(requestID string, usageLog *UsageLog, p *postUsage
 		}
 	}
 
+	// Match the native account-cost statistics, including channel price overrides.
+	accountCost := p.Cost.TotalCost
+	if usageLog != nil && usageLog.AccountStatsCost != nil {
+		accountCost = *usageLog.AccountStatsCost
+	}
+	accountCost = QuantizeUsageBillingAmount(accountCost * p.AccountRateMultiplier)
+	cmd.AccountStatsCostUSD = &accountCost
+
 	if p.SimpleModeKeyRateLimitOnly {
 		if p.Cost.ActualCost > 0 && p.APIKey.HasRateLimits() {
 			cmd.APIKeyRateLimitCost = p.Cost.ActualCost

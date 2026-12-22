@@ -14,7 +14,7 @@ import (
 
 type usageBillingRepository struct {
 	db             *sql.DB
-	settleSupplier func(context.Context, *sql.Tx, *service.UsageBillingCommand, *service.UsageBillingApplyResult) error
+	settleSupplier func(context.Context, *sql.Tx, []*service.UsageBillingCommand, []service.UsageBillingBatchOutcome) error
 }
 
 func NewUsageBillingRepository(_ *dbent.Client, sqlDB *sql.DB) service.UsageBillingBatchRepository {
@@ -58,7 +58,7 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 	}
 
 	if r.settleSupplier != nil {
-		if err := r.settleSupplier(ctx, tx, cmd, result); err != nil {
+		if err := r.settleSupplier(ctx, tx, []*service.UsageBillingCommand{cmd}, []service.UsageBillingBatchOutcome{{Result: result}}); err != nil {
 			return nil, err
 		}
 	}

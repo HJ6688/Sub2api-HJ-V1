@@ -23,13 +23,20 @@ type executor interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
+type Authorization struct {
+	SessionID string `json:"session_id"`
+	Code      string `json:"code"`
+	State     string `json:"state"`
+}
+
 type Submission struct {
-	Name        string         `json:"name"`
-	Platform    string         `json:"platform"`
-	Type        string         `json:"type"`
-	Credentials map[string]any `json:"credentials"`
-	OperationID string         `json:"operation_id"`
-	Consent     bool           `json:"consent"`
+	Authorization *Authorization `json:"authorization,omitempty"`
+	Name          string         `json:"name"`
+	Platform      string         `json:"platform"`
+	Type          string         `json:"type"`
+	Credentials   map[string]any `json:"credentials"`
+	OperationID   string         `json:"operation_id"`
+	Consent       bool           `json:"consent"`
 }
 
 type Review struct {
@@ -45,9 +52,14 @@ type Review struct {
 }
 
 type WithdrawalRequest struct {
-	Amount        string `json:"amount"`
-	OperationID   string `json:"operation_id"`
-	PayoutDetails string `json:"payout_details"`
+	UseBound    bool   `json:"use_bound"`
+	Amount      string `json:"amount"`
+	OperationID string `json:"operation_id"`
+	Channel     string `json:"channel"`
+	Payee       string `json:"payee"`
+	Name        string `json:"name"`
+	Revision    int64  `json:"revision"`
+	NetCents    int64  `json:"net_cents"`
 }
 
 var operationPattern = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{8,100}$`)
@@ -76,14 +88,14 @@ func validateSubmission(in Submission) error {
 	if in.Type != "oauth" && in.Type != "apikey" && !(in.Type == "setup-token" && in.Platform == "anthropic") {
 		return ErrInvalid
 	}
-	allowed := map[string]bool{"access_token": true, "refresh_token": true, "expires_at": true, "token_type": true, "scope": true, "account_id": true, "email": true, "project_id": true, "client_id": true, "client_secret": true, "id_token": true}
+	allowed := map[string]bool{"access_token": true, "refresh_token": true, "expires_at": true, "token_type": true, "scope": true, "account_id": true, "email": true, "project_id": true, "client_id": true, "id_token": true, "chatgpt_account_id": true, "chatgpt_user_id": true, "organization_id": true, "plan_type": true, "subscription_expires_at": true, "org_uuid": true, "account_uuid": true, "email_address": true, "tier_id": true, "oauth_type": true, "chatgpt_account_is_fedramp": true}
 	required := "access_token"
 	if in.Type == "apikey" {
 		allowed = map[string]bool{"api_key": true}
 		required = "api_key"
 	}
 	token, ok := in.Credentials[required].(string)
-	if !ok || len(strings.TrimSpace(token)) < 8 || len(token) > 32768 {
+	if !ok || len(strings.TrimSpace(token)) < 8 || len(token) > 32768 || strings.TrimSpace(token) != token {
 		return ErrInvalid
 	}
 	for key, value := range in.Credentials {
@@ -92,10 +104,14 @@ func validateSubmission(in Submission) error {
 		}
 		switch v := value.(type) {
 		case string:
-			if len(v) > 32768 {
+			if len(v) > 32768 || strings.ContainsAny(v, "\r\n\x00") {
 				return ErrInvalid
 			}
-		case float64:
+		case bool:
+			if key != "chatgpt_account_is_fedramp" || in.Platform != "openai" {
+				return ErrInvalid
+			}
+		case int64, float64:
 			if key != "expires_at" {
 				return ErrInvalid
 			}
