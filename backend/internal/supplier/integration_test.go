@@ -270,6 +270,26 @@ func TestSupplierEndToEnd(t *testing.T) {
 	wxID, err = s.Withdraw(ctx, owner, supplier.WithdrawalRequest{Amount: "10", Channel: "wechat", Payee: "manual-openid", Name: "test", Revision: q.Revision, NetCents: q.NetCents, OperationID: "wx-manual"})
 	require.NoError(t, err)
 	require.NoError(t, s.ChangeWithdrawal(ctx, actor, wxID, "reject", "rejected", true))
+	hold := &service.BatchImageBalanceHoldCommand{RequestID: "batch-hold", BatchID: "test-images", UserID: consumer, APIKeyID: 99, HoldAmount: 10}
+	_, err = billing.ReserveBatchImageBalance(ctx, hold)
+	require.NoError(t, err)
+	b := cmd("batch-capture", 10, consumer)
+	b.ImageCount = 2
+	b.AccountStatsCostUSD = &platformCost
+	capture := &service.BatchImageBalanceHoldCommand{RequestID: b.RequestID, BatchID: hold.BatchID, UserID: consumer, APIKeyID: 99, HoldAmount: 10, ActualAmount: 10, SettledUsage: b}
+	captured, err := billing.CaptureBatchImageBalance(ctx, capture)
+	require.NoError(t, err)
+	require.True(t, captured.Applied)
+	again, err := billing.CaptureBatchImageBalance(ctx, capture)
+	require.NoError(t, err)
+	require.False(t, again.Applied)
+	var imageCount int
+	require.NoError(t, db.QueryRow("SELECT image_count,amount::text FROM hj_supplier_earnings WHERE request_id='batch-capture'").Scan(&imageCount, &supplierAmount))
+	require.Equal(t, 2, imageCount)
+	require.Equal(t, "4.20000000", supplierAmount)
+	var noHold int
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM hj_supplier_earnings WHERE request_id='batch-hold'").Scan(&noHold))
+	require.Zero(t, noHold)
 	require.NoError(t, s.ChangeAccountState(ctx, owner, id, "pause", false))
 	require.NoError(t, s.ChangeAccountState(ctx, owner, id, "resume", false))
 	require.NoError(t, s.ChangeAccountState(ctx, actor, id, "pause", true))

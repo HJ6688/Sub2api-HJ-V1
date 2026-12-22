@@ -189,6 +189,7 @@ type BatchImageBalanceHoldCommand struct {
 	BatchID            string
 	HoldAmount         float64
 	ActualAmount       float64
+	SettledUsage       *UsageBillingCommand // Final capture only. Excluded from the original hold fingerprint.
 }
 
 func (c *BatchImageBalanceHoldCommand) Normalize() {

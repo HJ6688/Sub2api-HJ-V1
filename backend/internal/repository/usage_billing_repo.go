@@ -121,7 +121,16 @@ func (r *usageBillingRepository) ReserveBatchImageBalance(ctx context.Context, c
 }
 
 func (r *usageBillingRepository) CaptureBatchImageBalance(ctx context.Context, cmd *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error) {
-	return r.applyBatchImageBalanceHold(ctx, cmd, captureUsageBillingBatchImageBalance)
+	return r.applyBatchImageBalanceHold(ctx, cmd, func(ctx context.Context, tx *sql.Tx, cmd *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error) {
+		result, err := captureUsageBillingBatchImageBalance(ctx, tx, cmd)
+		if err == nil && r.settleSupplier != nil && cmd.SettledUsage != nil {
+			// The captured amount is already secured by the native reservation.
+			reserved := 0.0
+			outcome := service.UsageBillingBatchOutcome{Result: &service.UsageBillingApplyResult{Applied: true, NewBalance: &reserved}}
+			err = r.settleSupplier(ctx, tx, []*service.UsageBillingCommand{cmd.SettledUsage}, []service.UsageBillingBatchOutcome{outcome})
+		}
+		return result, err
+	})
 }
 
 func (r *usageBillingRepository) ReleaseBatchImageBalance(ctx context.Context, cmd *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error) {

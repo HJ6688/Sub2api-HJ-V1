@@ -83,6 +83,13 @@ func captureBatchImageBalanceHold(ctx context.Context, repo UsageBillingReposito
 	if err != nil {
 		return err
 	}
+	// Match BatchImageSettlementService.recordUsageLog at final capture.
+	if job.AccountID != nil && job.SuccessCount > 0 {
+		cost := QuantizeUsageBillingAmount(cmd.ActualAmount * job.AccountRateMultiplier)
+		cmd.SettledUsage = &UsageBillingCommand{RequestID: cmd.RequestID, UserID: cmd.UserID, APIKeyID: cmd.APIKeyID,
+			AccountID: *job.AccountID, Model: job.Model, ImageCount: job.SuccessCount,
+			BalanceCost: QuantizeUsageBillingAmount(cmd.ActualAmount), AccountStatsCostUSD: &cost}
+	}
 	if _, err := repo.CaptureBatchImageBalance(ctx, cmd); err != nil {
 		return ErrBatchImageSettlementBillingFailed.WithCause(err)
 	}
