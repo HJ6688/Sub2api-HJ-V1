@@ -140,7 +140,7 @@ func queryJSON(ctx context.Context, q executor, query string, args ...any) ([]ma
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := make([]map[string]any, 0)
 	for rows.Next() {
 		var raw []byte

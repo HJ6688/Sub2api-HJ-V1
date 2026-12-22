@@ -69,7 +69,7 @@ func (s *Service) ChangeWithdrawal(ctx context.Context, actor, id int64, action,
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var owner int64
 	err = tx.QueryRowContext(ctx, `SELECT supplier_id FROM hj_supplier_withdrawals WHERE id=$1 AND ($2 OR supplier_id=$3)`, id, admin, actor).Scan(&owner)
 	if err == sql.ErrNoRows {
@@ -163,7 +163,7 @@ func (s *Service) recordTransfer(ctx context.Context, id, owner int64, result Tr
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if _, err = lockWallet(ctx, tx, owner); err != nil {
 		return err
 	}
@@ -206,7 +206,7 @@ func (s *Service) ReconcileNext(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var id, owner int64
 	err = tx.QueryRowContext(ctx, `WITH candidate AS (
  SELECT id FROM hj_supplier_withdrawals WHERE state='processing' AND next_query_at<=NOW()

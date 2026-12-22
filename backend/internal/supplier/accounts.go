@@ -48,13 +48,17 @@ func (s *Service) Submit(ctx context.Context, owner int64, in Submission) (int64
 	if in.Type == "apikey" {
 		tokenKey = "api_key"
 	}
-	sum := sha256.Sum256([]byte(in.Platform + "|" + in.Credentials[tokenKey].(string)))
+	token, ok := in.Credentials[tokenKey].(string)
+	if !ok {
+		return 0, ErrInvalid
+	}
+	sum := sha256.Sum256([]byte(in.Platform + "|" + token))
 	fingerprint := hex.EncodeToString(sum[:])
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if _, err = tx.ExecContext(ctx, `INSERT INTO hj_supplier_wallets(user_id) VALUES($1) ON CONFLICT DO NOTHING`, owner); err != nil {
 		return 0, err
 	}
@@ -121,7 +125,7 @@ func (s *Service) reviewAccount(ctx context.Context, actor, id int64, in Review,
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	txctx := dbent.NewTxContext(ctx, tx)
 	rows, err := tx.Client().QueryContext(txctx, `SELECT supplier_id,name,platform,account_type,state,credentials_encrypted,account_id,check_revision FROM hj_supplier_accounts WHERE id=$1 FOR UPDATE`, id)
 	if err != nil {
@@ -132,14 +136,14 @@ func (s *Service) reviewAccount(ctx context.Context, actor, id int64, in Review,
 	var revision int64
 	var name, platform, kind, state, encrypted string
 	if !rows.Next() {
-		rows.Close()
+		_ = rows.Close()
 		if e := rows.Err(); e != nil {
 			return e
 		}
 		return ErrNotFound
 	}
 	err = rows.Scan(&owner, &name, &platform, &kind, &state, &encrypted, &existingNative, &revision)
-	rows.Close()
+	_ = rows.Close()
 	if err != nil {
 		return err
 	}
@@ -240,7 +244,7 @@ func (s *Service) ChangeAccountState(ctx context.Context, actor, id int64, actio
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	txctx := dbent.NewTxContext(ctx, tx)
 	rows, err := tx.Client().QueryContext(txctx, `SELECT supplier_id,account_id,state,admin_paused FROM hj_supplier_accounts WHERE id=$1 AND ($2 OR supplier_id=$3) FOR UPDATE`, id, admin, actor)
 	if err != nil {
@@ -251,14 +255,14 @@ func (s *Service) ChangeAccountState(ctx context.Context, actor, id int64, actio
 	var state string
 	var blocked bool
 	if !rows.Next() {
-		rows.Close()
+		_ = rows.Close()
 		if e := rows.Err(); e != nil {
 			return e
 		}
 		return ErrNotFound
 	}
 	err = rows.Scan(&owner, &native, &state, &blocked)
-	rows.Close()
+	_ = rows.Close()
 	if err != nil {
 		return err
 	}
@@ -367,13 +371,17 @@ func (s *Service) ReplaceCredentials(ctx context.Context, owner, id int64, in Su
 	if in.Type == "apikey" {
 		key = "api_key"
 	}
-	sum := sha256.Sum256([]byte(in.Platform + "|" + in.Credentials[key].(string)))
+	token, ok := in.Credentials[key].(string)
+	if !ok {
+		return ErrInvalid
+	}
+	sum := sha256.Sum256([]byte(in.Platform + "|" + token))
 	fp := hex.EncodeToString(sum[:])
 	tx, err := s.ent.Tx(ctx)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	txctx := dbent.NewTxContext(ctx, tx)
 	rows, err := tx.Client().QueryContext(txctx, `SELECT account_id,state,platform,account_type,credential_fingerprint,credentials_encrypted,admin_paused FROM hj_supplier_accounts WHERE id=$1 AND supplier_id=$2 FOR UPDATE`, id, owner)
 	if err != nil {
@@ -383,14 +391,14 @@ func (s *Service) ReplaceCredentials(ctx context.Context, owner, id int64, in Su
 	var state, platform, kind, oldFP, oldEncrypted string
 	var blocked bool
 	if !rows.Next() {
-		rows.Close()
+		_ = rows.Close()
 		if e := rows.Err(); e != nil {
 			return e
 		}
 		return ErrNotFound
 	}
 	err = rows.Scan(&native, &state, &platform, &kind, &oldFP, &oldEncrypted, &blocked)
-	rows.Close()
+	_ = rows.Close()
 	if err != nil {
 		return err
 	}

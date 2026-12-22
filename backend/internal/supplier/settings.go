@@ -66,7 +66,7 @@ func (s *Service) SaveSettings(ctx context.Context, actor int64, v Settings) err
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(ctx, `UPDATE hj_supplier_settings SET hold_days=$1,minimum_withdrawal=$2,usd_cny=NULLIF($3,'')::numeric,fee_mode=$4,fee_value=$5,revision=revision+1,updated_at=NOW() WHERE singleton AND revision=$6`, v.HoldDays, v.Minimum, v.Exchange, v.FeeMode, v.FeeValue, v.Revision)
 	if err != nil {
 		return err

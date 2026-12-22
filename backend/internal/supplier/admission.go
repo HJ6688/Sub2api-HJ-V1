@@ -57,7 +57,7 @@ func (s *Service) SaveRule(ctx context.Context, actor int64, r Rule) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	_, err = tx.ExecContext(ctx, `INSERT INTO hj_supplier_rules(platform,enabled,terms,updated_by) VALUES($1,$2,$3::jsonb,$4)
  ON CONFLICT(platform) DO UPDATE SET enabled=EXCLUDED.enabled,terms=EXCLUDED.terms,
  updated_by=EXCLUDED.updated_by,updated_at=NOW(),revision=hj_supplier_rules.revision+1`, r.Platform, r.Enabled, string(raw), actor)
@@ -87,7 +87,7 @@ func (a admission) current(ctx context.Context, q executor, platform string) err
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	if !rows.Next() {
 		if err = rows.Err(); err != nil {
 			return err
@@ -172,7 +172,7 @@ func (s *Service) probeCredential(ctx context.Context, platform, kind string, cr
 	if err != nil {
 		return false
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	scoped := dbent.NewTxContext(ctx, tx)
 	a := &service.Account{Name: "supplier-check", Platform: platform, Type: kind, Credentials: credentials,
 		Status: service.StatusDisabled, Schedulable: false, Concurrency: 1, ProxyID: terms.ProxyID}

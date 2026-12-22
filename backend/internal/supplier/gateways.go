@@ -60,13 +60,13 @@ func newAlipay() (*alipayGateway, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = g.client.LoadAppPublicCertFromFile(os.Getenv("HJ_ALIPAY_APP_CERT_FILE")); err != nil {
+	if err = g.client.LoadAppCertPublicKeyFromFile(os.Getenv("HJ_ALIPAY_APP_CERT_FILE")); err != nil {
 		return nil, err
 	}
 	if err = g.client.LoadAliPayRootCertFromFile(os.Getenv("HJ_ALIPAY_ROOT_CERT_FILE")); err != nil {
 		return nil, err
 	}
-	if err = g.client.LoadAliPayPublicCertFromFile(os.Getenv("HJ_ALIPAY_PUBLIC_CERT_FILE")); err != nil {
+	if err = g.client.LoadAlipayCertPublicKeyFromFile(os.Getenv("HJ_ALIPAY_PUBLIC_CERT_FILE")); err != nil {
 		return nil, err
 	}
 	return g, nil
@@ -146,7 +146,7 @@ func (g *wechatGateway) Query(ctx context.Context, o Order) (TransferResult, err
 }
 func (g *wechatGateway) response(o Order, result *core.APIResult, err error, query bool) (TransferResult, error) {
 	if result != nil && result.Response != nil && result.Response.Body != nil {
-		defer result.Response.Body.Close()
+		defer func() { _ = result.Response.Body.Close() }()
 	}
 	if err != nil || result == nil || result.Response == nil || result.Response.Body == nil {
 		return TransferResult{}, ErrPayoutUnavailable

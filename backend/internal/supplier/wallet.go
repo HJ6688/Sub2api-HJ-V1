@@ -63,7 +63,7 @@ func (s *Service) Withdraw(ctx context.Context, owner int64, in WithdrawalReques
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	frozen, err := lockWallet(ctx, tx, owner)
 	if err != nil {
 		return 0, err
@@ -182,7 +182,7 @@ func (s *Service) Freeze(ctx context.Context, actor, owner int64, frozen bool, r
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if _, err = lockWallet(ctx, tx, owner); err != nil {
 		return err
 	}
@@ -204,7 +204,7 @@ func (s *Service) Reverse(ctx context.Context, actor, id int64, reason string) e
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var owner int64
 	err = tx.QueryRowContext(ctx, `SELECT supplier_id FROM hj_supplier_earnings WHERE id=$1`, id).Scan(&owner)
 	if err == sql.ErrNoRows {

@@ -36,7 +36,7 @@ func isolatedDB(t *testing.T) *sql.DB {
 	require.Contains(t, []string{"postgres", "postgresql"}, u.Scheme)
 	root, err := sql.Open("postgres", dsn)
 	require.NoError(t, err)
-	t.Cleanup(func() { root.Close() })
+	t.Cleanup(func() { require.NoError(t, root.Close()) })
 	name := fmt.Sprintf("hj_test_%d", time.Now().UnixNano())
 	_, err = root.Exec("CREATE DATABASE " + pq.QuoteIdentifier(name))
 	require.NoError(t, err)
@@ -44,7 +44,7 @@ func isolatedDB(t *testing.T) *sql.DB {
 	u.Path = "/" + name
 	db, err := sql.Open("postgres", u.String())
 	require.NoError(t, err)
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	require.NoError(t, repository.ApplyMigrations(context.Background(), db))
 	return db
 }
@@ -135,7 +135,9 @@ func TestSupplierEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	require.NotContains(t, fmt.Sprint(list), "dummy-test-only")
-	native := int64(list[0]["account_id"].(float64))
+	nativeID, ok := list[0]["account_id"].(float64)
+	require.True(t, ok)
+	native := int64(nativeID)
 	a, err := ar.GetByID(ctx, native)
 	require.NoError(t, err)
 	require.True(t, a.Schedulable)
