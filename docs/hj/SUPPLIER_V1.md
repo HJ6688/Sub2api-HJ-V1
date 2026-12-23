@@ -108,7 +108,7 @@
 
 ```sh
 go test ./internal/supplier -count=1 -v
-go test -tags=unit ./internal/handler ./internal/server/routes ./internal/service ./internal/repository ./cmd/server -run 'Test(Supplier|UsageBilling|BatchImage|ResolveAccountStatsCost|BuildUsageBilling|GatewayUsageBilling)' -count=1
+go test -tags=unit ./internal/handler ./internal/server/routes ./internal/service ./internal/repository ./cmd/server -run 'Test(Supplier|UsageBilling|BatchImage|ResolveAccountStatsCost|BuildUsageBilling|GatewayUsageBilling|(Reserve|Capture|Release)UsageBillingBatchImageBalance)' -count=1
 ```
 
 前端在 `frontend` 目录运行。
@@ -123,7 +123,7 @@ pnpm exec vite build
 |---|---|---|
 | 三家授权链接 | 生成 HTTPS 链接，含状态及 PKCE 参数，会话绑定发起用户和平台 | `supplier_oauth_test.go` |
 | 无规则、检测失败、检测通过 | 前两项进入人工队列，最后一项绑定原分组，临时测试账号在其他事务不可见 | `integration_test.go` |
-| 赠额与预扣 | 20% 赠额占比，消费 10、计入 8、散户得 5.60。图片预扣、部分结算与取消后赠额余额一致 | `integration_test.go` |
+| 赠额与预扣 | 20% 赠额占比，消费 10、计入 8、散户得 5.60。图片预扣、部分结算与取消后赠额余额一致。模拟账本失败后核对余额、冻结额、赠额和预扣记录均已回滚，同单可重试 | `integration_test.go` |
 | 日限额、月限额 | 检查越权、版本冲突、六项输入、计数去重、触顶停调、月限额优先和手动暂停保护 | `limits_test.go`、`integration_test.go`、`supplier_limit_test.go`、`SupplierView.spec.ts` |
 | 同批 A、B、C | 三笔各扣 10，A 成本 4、B 成本 1、C 成本 0，散户分别得 4.20、6.30、7.00，客户总扣费 30 | `integration_test.go` |
 | 规则变更与跨平台同名模型 | 混合请求支持两种成本口径，不复用其他平台规则。拒绝过期版本、重复新建和无效金额。重置后重复请求仍保留旧金额 | `model_costs_test.go`、`integration_test.go`、`SupplierView.spec.ts` |

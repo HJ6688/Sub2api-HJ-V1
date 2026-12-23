@@ -348,6 +348,18 @@ func TestSupplierEndToEnd(t *testing.T) {
 		img.RequestID = service.BatchImageCaptureRequestID(img.BatchID)
 		img.ActualAmount = 10
 		img.SettledUsage = cmd(img.RequestID, 10, buyer)
+		// Force the final ledger insert to fail in this disposable DB. Neither
+		// the native transfer nor the gift release or claim may survive it.
+		credit("ALTER TABLE hj_supplier_earnings ADD CONSTRAINT test_block_gift CHECK (gift_cost = 0) NOT VALID")
+		_, e = billing.CaptureBatchImageBalance(ctx, img)
+		require.ErrorContains(t, e, "test_block_gift")
+		var intact bool
+		require.NoError(t, db.QueryRow(`SELECT u.balance=50 AND u.frozen_balance=20 AND h.gift=4
+            FROM users u JOIN hj_supplier_gift_holds h ON h.user_id=u.id
+            WHERE u.id=$1 AND h.batch_id=$2`, buyer, img.BatchID).Scan(&intact))
+		require.True(t, intact)
+		assertGift("10.00000000")
+		credit("ALTER TABLE hj_supplier_earnings DROP CONSTRAINT test_block_gift")
 		_, e = billing.CaptureBatchImageBalance(ctx, img)
 		require.NoError(t, e)
 		check(img.RequestID, "2.00000000", "8.00000000", "5.60000000")

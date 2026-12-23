@@ -117,30 +117,34 @@ func (r *usageBillingRepository) claimUsageBillingRequest(ctx context.Context, t
 }
 
 func (r *usageBillingRepository) ReserveBatchImageBalance(ctx context.Context, cmd *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error) {
-	return r.applyBatchImageBalanceHold(ctx, cmd, reserveUsageBillingBatchImageBalance)
+	return r.applyBatchImageBalanceHold(ctx, cmd, reserveUsageBillingBatchImageBalance, supplier.ReserveGift)
 }
 
 func (r *usageBillingRepository) CaptureBatchImageBalance(ctx context.Context, cmd *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error) {
-	return r.applyBatchImageBalanceHold(ctx, cmd, func(ctx context.Context, tx *sql.Tx, cmd *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error) {
-		result, err := captureUsageBillingBatchImageBalance(ctx, tx, cmd)
-		if err == nil && r.settleSupplier != nil && cmd.SettledUsage != nil {
-			// The captured amount is already secured by the native reservation.
+	return r.applyBatchImageBalanceHold(ctx, cmd, captureUsageBillingBatchImageBalance,
+		func(ctx context.Context, tx *sql.Tx, cmd *service.BatchImageBalanceHoldCommand) error {
+			if err := supplier.FinishGift(ctx, tx, cmd, cmd.ActualAmount); err != nil || cmd.SettledUsage == nil {
+				return err
+			}
+			// Captured funds were already secured by the native reservation.
 			reserved := 0.0
 			outcome := service.UsageBillingBatchOutcome{Result: &service.UsageBillingApplyResult{Applied: true, NewBalance: &reserved}}
-			err = r.settleSupplier(ctx, tx, []*service.UsageBillingCommand{cmd.SettledUsage}, []service.UsageBillingBatchOutcome{outcome})
-		}
-		return result, err
-	})
+			return r.settleSupplier(ctx, tx, []*service.UsageBillingCommand{cmd.SettledUsage}, []service.UsageBillingBatchOutcome{outcome})
+		})
 }
 
 func (r *usageBillingRepository) ReleaseBatchImageBalance(ctx context.Context, cmd *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error) {
-	return r.applyBatchImageBalanceHold(ctx, cmd, releaseUsageBillingBatchImageBalance)
+	return r.applyBatchImageBalanceHold(ctx, cmd, releaseUsageBillingBatchImageBalance,
+		func(ctx context.Context, tx *sql.Tx, cmd *service.BatchImageBalanceHoldCommand) error {
+			return supplier.FinishGift(ctx, tx, cmd, 0)
+		})
 }
 
 func (r *usageBillingRepository) applyBatchImageBalanceHold(
 	ctx context.Context,
 	cmd *service.BatchImageBalanceHoldCommand,
 	apply func(context.Context, *sql.Tx, *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error),
+	afterTransfer func(context.Context, *sql.Tx, *service.BatchImageBalanceHoldCommand) error,
 ) (_ *service.BatchImageBalanceHoldResult, err error) {
 	if cmd == nil {
 		return &service.BatchImageBalanceHoldResult{}, nil
@@ -177,6 +181,13 @@ func (r *usageBillingRepository) applyBatchImageBalanceHold(
 	}
 	if result == nil {
 		result = &service.BatchImageBalanceHoldResult{}
+	}
+	// Keep the primitive balance operations independent of hosting. Only a
+	// real transfer can consume or restore gift credit, in the same transaction.
+	if r.settleSupplier != nil && result.NewBalance != nil {
+		if err := afterTransfer(ctx, tx, cmd); err != nil {
+			return nil, err
+		}
 	}
 	result.Applied = true
 
@@ -304,7 +315,7 @@ func reserveUsageBillingBatchImageBalance(ctx context.Context, tx *sql.Tx, cmd *
 		RETURNING balance, frozen_balance
 	`, cmd.HoldAmount, cmd.UserID).Scan(&balance, &frozen)
 	if err == nil {
-		return &service.BatchImageBalanceHoldResult{NewBalance: &balance, FrozenBalance: &frozen}, supplier.ReserveGift(ctx, tx, cmd)
+		return &service.BatchImageBalanceHoldResult{NewBalance: &balance, FrozenBalance: &frozen}, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -336,7 +347,7 @@ func captureUsageBillingBatchImageBalance(ctx context.Context, tx *sql.Tx, cmd *
 		RETURNING balance, frozen_balance
 	`, cmd.HoldAmount, cmd.ActualAmount, cmd.UserID).Scan(&balance, &frozen)
 	if err == nil {
-		return &service.BatchImageBalanceHoldResult{NewBalance: &balance, FrozenBalance: &frozen}, supplier.FinishGift(ctx, tx, cmd, cmd.ActualAmount)
+		return &service.BatchImageBalanceHoldResult{NewBalance: &balance, FrozenBalance: &frozen}, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -373,7 +384,7 @@ func releaseUsageBillingBatchImageBalance(ctx context.Context, tx *sql.Tx, cmd *
 		RETURNING balance, frozen_balance
 	`, cmd.HoldAmount, cmd.UserID).Scan(&balance, &frozen)
 	if err == nil {
-		return &service.BatchImageBalanceHoldResult{NewBalance: &balance, FrozenBalance: &frozen}, supplier.FinishGift(ctx, tx, cmd, 0)
+		return &service.BatchImageBalanceHoldResult{NewBalance: &balance, FrozenBalance: &frozen}, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
