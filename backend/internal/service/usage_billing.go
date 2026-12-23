@@ -43,6 +43,10 @@ type UsageBillingCommand struct {
 	APIKeyRateLimitCost float64
 	AccountQuotaCost    float64
 
+	// AccountStatsCostUSD snapshots the native statistics cost after its account multiplier.
+	// It does not participate in customer billing, quota updates or request deduplication.
+	AccountStatsCostUSD *float64
+
 	// AccountQuotaHasDailyLimit / AccountQuotaHasWeeklyLimit 记录构造命令时账号是否设置了日/周上限，
 	// 只用于选择账号配额累加语句，不参与幂等指纹；实际累加哪些维度以数据库中的账号配置为准。
 	AccountQuotaHasDailyLimit  bool
@@ -185,6 +189,7 @@ type BatchImageBalanceHoldCommand struct {
 	BatchID            string
 	HoldAmount         float64
 	ActualAmount       float64
+	SettledUsage       *UsageBillingCommand // Final capture only. Excluded from the original hold fingerprint.
 }
 
 func (c *BatchImageBalanceHoldCommand) Normalize() {

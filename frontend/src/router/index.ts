@@ -18,6 +18,16 @@ import { resolveRouteDocumentTitle } from './title'
  * Route definitions with lazy loading
  */
 const routes: RouteRecordRaw[] = [
+  {
+    path: '/supplier', name: 'Supplier',
+    component: () => import('@/views/supplier/SupplierView.vue'),
+    meta: { requiresAuth: true, title: 'Account hosting', titleKey: 'supplier.title' }
+  },
+  {
+    path: '/admin/suppliers', name: 'AdminSuppliers',
+    component: () => import('@/views/supplier/SupplierView.vue'), props: { admin: true },
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Suppliers', titleKey: 'supplier.adminTitle' }
+  },
   // ==================== Setup Routes ====================
   {
     path: '/setup',

@@ -9,14 +9,16 @@ import (
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/Wei-Shaw/sub2api/internal/supplier"
 )
 
 type usageBillingRepository struct {
-	db *sql.DB
+	db             *sql.DB
+	settleSupplier func(context.Context, *sql.Tx, []*service.UsageBillingCommand, []service.UsageBillingBatchOutcome) error
 }
 
 func NewUsageBillingRepository(_ *dbent.Client, sqlDB *sql.DB) service.UsageBillingBatchRepository {
-	return &usageBillingRepository{db: sqlDB}
+	return &usageBillingRepository{db: sqlDB, settleSupplier: supplier.Accrue}
 }
 
 func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBillingCommand) (_ *service.UsageBillingApplyResult, err error) {
@@ -55,6 +57,11 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 		return nil, err
 	}
 
+	if r.settleSupplier != nil {
+		if err := r.settleSupplier(ctx, tx, []*service.UsageBillingCommand{cmd}, []service.UsageBillingBatchOutcome{{Result: result}}); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -110,21 +117,34 @@ func (r *usageBillingRepository) claimUsageBillingRequest(ctx context.Context, t
 }
 
 func (r *usageBillingRepository) ReserveBatchImageBalance(ctx context.Context, cmd *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error) {
-	return r.applyBatchImageBalanceHold(ctx, cmd, reserveUsageBillingBatchImageBalance)
+	return r.applyBatchImageBalanceHold(ctx, cmd, reserveUsageBillingBatchImageBalance, supplier.ReserveGift)
 }
 
 func (r *usageBillingRepository) CaptureBatchImageBalance(ctx context.Context, cmd *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error) {
-	return r.applyBatchImageBalanceHold(ctx, cmd, captureUsageBillingBatchImageBalance)
+	return r.applyBatchImageBalanceHold(ctx, cmd, captureUsageBillingBatchImageBalance,
+		func(ctx context.Context, tx *sql.Tx, cmd *service.BatchImageBalanceHoldCommand) error {
+			if err := supplier.FinishGift(ctx, tx, cmd, cmd.ActualAmount); err != nil || cmd.SettledUsage == nil {
+				return err
+			}
+			// Captured funds were already secured by the native reservation.
+			reserved := 0.0
+			outcome := service.UsageBillingBatchOutcome{Result: &service.UsageBillingApplyResult{Applied: true, NewBalance: &reserved}}
+			return r.settleSupplier(ctx, tx, []*service.UsageBillingCommand{cmd.SettledUsage}, []service.UsageBillingBatchOutcome{outcome})
+		})
 }
 
 func (r *usageBillingRepository) ReleaseBatchImageBalance(ctx context.Context, cmd *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error) {
-	return r.applyBatchImageBalanceHold(ctx, cmd, releaseUsageBillingBatchImageBalance)
+	return r.applyBatchImageBalanceHold(ctx, cmd, releaseUsageBillingBatchImageBalance,
+		func(ctx context.Context, tx *sql.Tx, cmd *service.BatchImageBalanceHoldCommand) error {
+			return supplier.FinishGift(ctx, tx, cmd, 0)
+		})
 }
 
 func (r *usageBillingRepository) applyBatchImageBalanceHold(
 	ctx context.Context,
 	cmd *service.BatchImageBalanceHoldCommand,
 	apply func(context.Context, *sql.Tx, *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error),
+	afterTransfer func(context.Context, *sql.Tx, *service.BatchImageBalanceHoldCommand) error,
 ) (_ *service.BatchImageBalanceHoldResult, err error) {
 	if cmd == nil {
 		return &service.BatchImageBalanceHoldResult{}, nil
@@ -161,6 +181,13 @@ func (r *usageBillingRepository) applyBatchImageBalanceHold(
 	}
 	if result == nil {
 		result = &service.BatchImageBalanceHoldResult{}
+	}
+	// Keep the primitive balance operations independent of hosting. Only a
+	// real transfer can consume or restore gift credit, in the same transaction.
+	if r.settleSupplier != nil && result.NewBalance != nil {
+		if err := afterTransfer(ctx, tx, cmd); err != nil {
+			return nil, err
+		}
 	}
 	result.Applied = true
 
