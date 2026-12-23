@@ -41,7 +41,7 @@ export default {
   "concurrency": "最大并发",
   "priority": "优先级",
   "note": "备注 / 原因",
-  "terms": "按余额实扣或套餐扣减额度减去原生账号统计成本计算利润，正利润的 70% 归散户，30% 归平台。本人消费、未收回透支和亏损不分成。",
+  "terms": "按余额实收或套餐扣额结算。模型可扣原生账号成本、只扣运营成本或直接分成。正的可分金额由散户获得 70%，平台保留 30%。本人消费、未收回透支和亏损不分成。",
   "amount": "金额（USD 计费单位）",
   "payout": "收款信息",
   "payoutHint": "收益等待 {days} 天，最低提现 {minimum} USD。提交申请时锁定汇率和手续费。审核通过后向所选渠道代付。",
@@ -136,8 +136,8 @@ export default {
   "wechatBrowser": "请在微信内打开本页确认收款。",
   "wechat": "微信支付",
   "alipay": "支付宝",
-  "cost": "平台成本",
-  "profit": "利润",
+  "cost": "分成前扣除（USD）",
+  "profit": "可分金额（USD）",
   "platformShare": "平台留存",
   "missing_cost": "缺少成本，待核对",
   "no_profit": "无正利润",
@@ -154,5 +154,40 @@ export default {
   "bind": "微信内授权绑定",
   "rebind": "重新绑定微信",
   "unbind": "解除绑定",
-  "wechatBound": "微信收款账号绑定成功"
+  "wechatBound": "微信收款账号绑定成功",
+  "collected": "余额实收",
+  "cacheDetail": "读 {read} · 写 {write}",
+  "modelCosts": "模型分成规则",
+  "costMode": "分成方式",
+  "defaultCost": "默认",
+  "costMethod": "运营成本计价方式",
+  "costIntro": "未单独配置的模型默认用 C，按余额实收或套餐扣额直接分成。散户 70%，平台 30%。修改只影响新结算的请求，客户价格保持不变。",
+  "configuredCosts": "选择规则",
+  "newCost": "新增模型规则",
+  "modelMatch": "请填写「贡献与收益」中的完整模型名。按平台和模型名精确匹配，区分大小写，不支持通配符。",
+  "costDuplicate": "该模型已有规则，请从上方列表选择后编辑。",
+  "costModes": {
+    "native": "A · 扣原生账号统计成本",
+    "operating": "B · 只扣平台运营成本",
+    "gross": "C · 按客户实扣直接分成",
+    "legacy": "历史规则"
+  },
+  "costMethods": {
+    "usage": "按 Token 和图片用量",
+    "fixed": "每次请求固定金额",
+    "percent": "按实扣金额比例"
+  },
+  "usageCostHint": "各项成本相加后扣除一次。Token 按每百万个计价，图片按成功生成的张数计价。不收取的项目请填 0。",
+  "costUnits": {
+    "input_per_million": "输入（USD / 百万 Token）",
+    "output_per_million": "输出（USD / 百万 Token）",
+    "cache_read_per_million": "缓存读取（USD / 百万 Token）",
+    "cache_write_per_million": "缓存写入（USD / 百万 Token）",
+    "image_each": "成功图片（USD / 张）",
+    "fixed": "固定成本（USD / 次）",
+    "percent": "运营成本比例（%）"
+  },
+  "rateFormat": "请填写非负数字，整数最多 12 位，小数最多 8 位，百分比不能超过 100。",
+  "resetCost": "恢复默认 C",
+  "resetCostHint": "确认移除 {platform} 的 {model} 专属规则？后续按默认 C 分成，已入账收益保持不变。"
 }

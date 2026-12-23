@@ -351,13 +351,19 @@ func (s *Service) Accounts(ctx context.Context, owner int64, admin bool, limit, 
 
 func (s *Service) Earnings(ctx context.Context, owner int64, admin bool, limit, offset int) ([]map[string]any, error) {
 	return queryJSON(ctx, s.db, `SELECT jsonb_build_object('id',e.id,'supplier_id',e.supplier_id,'hosting_id',e.hosting_id,
-      'account_name',h.name,'model',e.model,'input_tokens',e.input_tokens,'output_tokens',e.output_tokens,
+      'account_name',h.name,'platform',h.platform,'model',e.model,
+      'cost_rule_id',e.cost_rule_id,'cost_method',r.method,
+      'cost_mode',CASE e.basis WHEN 'model_v2' THEN COALESCE(r.mode,'gross')
+          WHEN 'profit_v1' THEN 'native' ELSE 'legacy' END,
+      'cache_read_tokens',e.cache_read_tokens,'cache_write_tokens',e.cache_write_tokens,
+      'input_tokens',e.input_tokens,'output_tokens',e.output_tokens,
       'cache_tokens',e.cache_tokens,'image_count',e.image_count,'balance_cost',e.balance_cost::text,
       'platform_cost',e.platform_cost::text,'profit',e.profit::text,'platform_share',e.platform_share::text,'basis',e.basis,'subscription_cost',e.subscription_cost::text,'collected_cost',e.collected_cost::text,'share_bps',e.share_bps,
       'subscription_share_bps',e.subscription_share_bps,'amount',e.amount::text,'exclusion',e.exclusion,
       'reversed',EXISTS(SELECT 1 FROM hj_supplier_adjustments r WHERE r.earning_id=e.id),
       'available_at',e.available_at,'created_at',e.created_at)
       FROM hj_supplier_earnings e JOIN hj_supplier_accounts h ON h.id=e.hosting_id
+      LEFT JOIN hj_supplier_model_costs r ON r.id=e.cost_rule_id
       WHERE ($2 OR e.supplier_id=$1) ORDER BY e.id DESC LIMIT $3 OFFSET $4`, owner, admin, limit, offset)
 }
 

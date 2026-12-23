@@ -249,6 +249,19 @@ func (h *SupplierHandler) ReplaceCredentials(c *gin.Context) {
 	supplierResult(c, gin.H{"id": id}, h.svc.ReplaceCredentials(c.Request.Context(), supplierActor(c), id, in))
 }
 
+func (h *SupplierHandler) ModelCosts(c *gin.Context) {
+	data, err := h.svc.ModelCosts(c.Request.Context())
+	supplierResult(c, gin.H{"items": data}, err)
+}
+
+func (h *SupplierHandler) SaveModelCost(c *gin.Context) {
+	var in supplier.ModelCostRule
+	if !supplierBind(c, &in) {
+		return
+	}
+	supplierResult(c, gin.H{"saved": true}, h.svc.SaveModelCost(c.Request.Context(), supplierActor(c), in))
+}
+
 func (h *SupplierHandler) Rules(c *gin.Context) {
 	data, err := h.svc.Rules(c.Request.Context())
 	supplierResult(c, gin.H{"items": data}, err)

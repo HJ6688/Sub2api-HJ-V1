@@ -41,7 +41,7 @@ export default {
   "concurrency": "Concurrency",
   "priority": "Priority",
   "note": "Note / reason",
-  "terms": "Suppliers earn 70% of positive margin after native account cost on collected balance or deducted subscription quota. The platform keeps 30%. Self-use, unpaid debt and losses earn no share.",
+  "terms": "Collected balance and deducted quota are shared after the model's native cost, operating cost or no deduction. Suppliers earn 70% of a positive shareable amount and the platform keeps 30%. Self-use, unpaid debt and losses earn no share.",
   "amount": "Amount (USD billing units)",
   "payout": "Payout details",
   "payoutHint": "Earnings mature in {days} days. Minimum {minimum} USD. The rate and fee lock on submission. Approval initiates a transfer.",
@@ -136,8 +136,8 @@ export default {
   "wechatBrowser": "Open this page in WeChat to confirm receipt.",
   "wechat": "WeChat Pay",
   "alipay": "Alipay",
-  "cost": "Platform cost",
-  "profit": "Margin",
+  "cost": "Deduction (USD)",
+  "profit": "Shareable amount (USD)",
   "platformShare": "Platform share",
   "missing_cost": "Missing cost, review required",
   "no_profit": "No positive profit",
@@ -154,5 +154,40 @@ export default {
   "bind": "Link in WeChat",
   "rebind": "Relink WeChat",
   "unbind": "Unlink",
-  "wechatBound": "WeChat payout account linked"
+  "wechatBound": "WeChat payout account linked",
+  "collected": "Balance collected",
+  "cacheDetail": "Read {read} · Write {write}",
+  "modelCosts": "Model revenue rules",
+  "costMode": "Share basis",
+  "defaultCost": "Default",
+  "costMethod": "Operating cost method",
+  "costIntro": "Models without a rule use C. Suppliers receive 70% of collected balance or deducted quota and the platform keeps 30%. Changes apply to future settlements only. Customer prices stay the same.",
+  "configuredCosts": "Select rule",
+  "newCost": "Add model rule",
+  "modelMatch": "Enter the exact model name shown in Contributions. Matching uses the provider and case-sensitive model name. Wildcards are unsupported.",
+  "costDuplicate": "This model has a rule. Select it above to edit it.",
+  "costModes": {
+    "native": "A · Deduct native account cost",
+    "operating": "B · Deduct operating cost only",
+    "gross": "C · Split the collected amount",
+    "legacy": "Legacy rule"
+  },
+  "costMethods": {
+    "usage": "Token and image usage",
+    "fixed": "Fixed cost per request",
+    "percent": "Percentage of amount collected"
+  },
+  "usageCostHint": "All costs are added and deducted once. Price tokens per million and images per successful generation. Enter 0 for unused components.",
+  "costUnits": {
+    "input_per_million": "Input (USD / million tokens)",
+    "output_per_million": "Output (USD / million tokens)",
+    "cache_read_per_million": "Cache reads (USD / million tokens)",
+    "cache_write_per_million": "Cache writes (USD / million tokens)",
+    "image_each": "Generated images (USD / image)",
+    "fixed": "Fixed cost (USD / request)",
+    "percent": "Operating cost (%)"
+  },
+  "rateFormat": "Use a nonnegative number with up to 12 integer digits and 8 decimal places. Percentages cannot exceed 100.",
+  "resetCost": "Restore default C",
+  "resetCostHint": "Remove the rule for {model} on {platform}? Future settlements will use C. Posted earnings remain unchanged."
 }

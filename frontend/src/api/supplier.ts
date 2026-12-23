@@ -7,7 +7,27 @@ export interface HostingAccount {
   admin_paused: boolean; check_result: string; requests: number; tokens: number; earned: string
   review_note: string; native_status: string | null; schedulable: boolean | null; created_at: string
 }
+export interface ModelCostRule {
+  id: number
+  platform: HostingAccount['platform']
+  model: string
+  mode: 'native' | 'operating' | 'gross'
+  method: 'usage' | 'fixed' | 'percent' | ''
+  value: string
+  input_per_million: string
+  output_per_million: string
+  cache_read_per_million: string
+  cache_write_per_million: string
+  image_each: string
+}
+export type ModelCostChange = ModelCostRule | (Pick<ModelCostRule, 'id' | 'platform' | 'model'> & { mode: 'default' })
 export interface Earning {
+  platform: HostingAccount['platform']
+  cost_rule_id: number | null
+  cost_mode: ModelCostRule['mode'] | 'legacy'
+  cost_method: ModelCostRule['method'] | null
+  cache_read_tokens: number | null
+  cache_write_tokens: number | null
   id: number; supplier_id: number; hosting_id: number; account_name: string; model: string
   input_tokens: number; output_tokens: number; cache_tokens: number; image_count: number
   platform_cost: string | null; platform_share: string | null; profit: string | null; basis: string
@@ -42,6 +62,9 @@ export const supplierAPI = {
   },
   async start(platform: string) {
     return (await apiClient.post<{auth_url: string; session_id: string}>('/supplier/oauth/start', {platform})).data
+  },
+  async modelCosts() {
+    return (await apiClient.get<{items: ModelCostRule[]}>('/admin/suppliers/model-costs')).data.items
   },
   async rules() {
     return (await apiClient.get<{items: AdmissionRule[]}>('/admin/suppliers/rules')).data.items

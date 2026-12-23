@@ -21,7 +21,8 @@ type billingRow struct {
 	Model        string   `json:"model"`
 	Input        int      `json:"inputs"`
 	Output       int      `json:"outputs"`
-	Cache        int      `json:"cache"`
+	CacheRead    int      `json:"cache_read"`
+	CacheWrite   int      `json:"cache_write"`
 	Images       int      `json:"images"`
 	Balance      float64  `json:"balance"`
 	Collected    float64  `json:"collected"`
@@ -38,8 +39,8 @@ func Accrue(ctx context.Context, tx *sql.Tx, cmds []*service.UsageBillingCommand
 		if result == nil || !result.Applied || outcomes[i].Err != nil {
 			continue
 		}
-		r := billingRow{Account: c.AccountID, Request: c.RequestID, Key: c.APIKeyID, Customer: c.UserID, Model: c.Model, Input: c.InputTokens,
-			Output: c.OutputTokens, Cache: c.CacheCreationTokens + c.CacheReadTokens, Images: c.ImageCount, Balance: math.Max(0, c.BalanceCost)}
+		r := billingRow{Account: c.AccountID, Request: c.RequestID, Key: c.APIKeyID, Customer: c.UserID, Model: c.Model, Input: max(0, c.InputTokens),
+			Output: max(0, c.OutputTokens), CacheRead: max(0, c.CacheReadTokens), CacheWrite: max(0, c.CacheCreationTokens), Images: max(0, c.ImageCount), Balance: math.Max(0, c.BalanceCost)}
 		if c.AccountStatsCostUSD != nil {
 			cost := *c.AccountStatsCostUSD
 			if cost >= 0 && !math.IsInf(cost, 0) && !math.IsNaN(cost) {
@@ -65,13 +66,25 @@ func Accrue(ctx context.Context, tx *sql.Tx, cmds []*service.UsageBillingCommand
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `WITH bill AS (
- SELECT x.*,h.supplier_id,h.id hosting_id,s.hold_days,
- CASE WHEN x.cost IS NOT NULL THEN round(x.collected+x.subscription-x.cost,8) END AS profit
+	_, err = tx.ExecContext(ctx, `WITH priced AS (
+ SELECT x.*,h.supplier_id,h.id hosting_id,s.hold_days,r.id rule_id,
+ CASE WHEN r.mode='native' THEN x.cost
+      WHEN r.mode='operating' THEN round(CASE r.method
+        WHEN 'usage' THEN (x.inputs*r.input_per_million + x.outputs*r.output_per_million
+          + x.cache_read*r.cache_read_per_million + x.cache_write*r.cache_write_per_million) * 0.000001
+          + x.images*r.image_each
+        WHEN 'fixed' THEN r.value
+        WHEN 'percent' THEN (x.collected+x.subscription)*r.value*0.01
+      END,8)
+      ELSE 0 END AS deduction
  FROM jsonb_to_recordset($1::jsonb) AS x(account bigint, request text,key_id bigint,customer bigint,
- model text,inputs bigint,outputs bigint,cache bigint,images integer,balance numeric,collected numeric,subscription numeric,cost numeric)
+ model text,inputs bigint,outputs bigint,cache_read bigint,cache_write bigint,images integer,
+ balance numeric,collected numeric,subscription numeric,cost numeric)
  JOIN hj_supplier_accounts h ON h.account_id=x.account AND h.activated_at IS NOT NULL
+ LEFT JOIN hj_supplier_model_costs r ON r.platform=h.platform AND r.model=btrim(x.model) AND r.active
  CROSS JOIN hj_supplier_settings s
+ ), bill AS (
+ SELECT *,round(collected+subscription-deduction,8) AS profit FROM priced
  ), split AS (
  SELECT *,CASE WHEN supplier_id=customer OR profit IS NULL OR profit<=0 THEN 0
  ELSE trunc(profit*$2::numeric/10000,8) END AS earned FROM bill
@@ -79,12 +92,12 @@ func Accrue(ctx context.Context, tx *sql.Tx, cmds []*service.UsageBillingCommand
  INSERT INTO hj_supplier_earnings
  (supplier_id,hosting_id,account_id,request_id,api_key_id,model,input_tokens,output_tokens,cache_tokens,image_count,
  balance_cost,subscription_cost,collected_cost,share_bps,subscription_share_bps,platform_cost,profit,platform_share,basis,
- amount,exclusion,available_at)
- SELECT supplier_id,hosting_id,account,request,key_id,model,inputs,outputs,cache,images,balance,subscription,collected,
- $2,$2,cost,profit,profit-earned,'profit_v1',earned,
- CASE WHEN supplier_id=customer THEN 'self_usage' WHEN cost IS NULL THEN 'missing_cost'
+ amount,exclusion,available_at,cost_rule_id,native_cost,cache_read_tokens,cache_write_tokens)
+ SELECT supplier_id,hosting_id,account,request,key_id,model,inputs,outputs,cache_read+cache_write,images,balance,subscription,collected,
+ $2,$2,deduction,profit,profit-earned,'model_v2',earned,
+ CASE WHEN supplier_id=customer THEN 'self_usage' WHEN deduction IS NULL THEN 'missing_cost'
  WHEN balance>collected THEN 'uncollected_debt' WHEN profit<=0 THEN 'no_profit' ELSE '' END,
- NOW()+make_interval(days=>hold_days)
+ NOW()+make_interval(days=>hold_days),rule_id,cost,cache_read,cache_write
  FROM split ON CONFLICT (request_id,api_key_id) DO NOTHING`, string(raw), SupplierBPS)
 	return err
 }

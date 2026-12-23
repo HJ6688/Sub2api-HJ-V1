@@ -17,6 +17,7 @@
         <button v-for="item in tabs" :key="item" class="btn" :class="tab === item ? 'btn-primary' : 'btn-secondary'" @click="switchTab(item)">{{ t(`supplier.${item}`) }}</button>
         <button class="btn btn-secondary ml-auto" :disabled="loading" @click="load">{{ t('supplier.refresh') }}</button>
         <button v-if="admin" class="btn btn-secondary" @click="openRules">{{ t('supplier.rules') }}</button>
+        <button v-if="admin" class="btn btn-secondary" @click="openModelCosts()">{{ t('supplier.modelCosts') }}</button>
         <button v-if="admin" class="btn btn-secondary" @click="openSettings">{{ t('supplier.settings') }}</button>
         <button v-if="!admin" class="btn btn-primary" @click="openSubmission()">{{ t('supplier.submit') }}</button>
         <button v-if="!admin" class="btn btn-secondary" :disabled="summary?.frozen" @click="openWithdrawal">{{ t('supplier.withdraw') }}</button>
@@ -24,6 +25,18 @@
       <p v-if="error" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
       <div class="card overflow-hidden">
         <DataTable :columns="columns" :data="rows" :loading="loading" :server-side-sort="true">
+          <template #cell-cost_mode="{ row }">
+            {{ t(`supplier.costModes.${row.cost_mode}`) }}
+            <span v-if="row.cost_method"> · {{ t(`supplier.costMethods.${row.cost_method}`) }}</span>
+            <span v-if="row.cost_rule_id" class="text-xs text-gray-500"> #{{ row.cost_rule_id }}</span>
+            <span v-else-if="row.basis === 'model_v2'"> · {{ t('supplier.defaultCost') }}</span>
+          </template>
+          <template #cell-cache_tokens="{ row }">
+            {{ row.cache_tokens }}
+            <div v-if="row.cache_read_tokens != null && row.cache_tokens" class="text-xs text-gray-500">
+              {{ t('supplier.cacheDetail', { read: row.cache_read_tokens, write: row.cache_write_tokens }) }}
+            </div>
+          </template>
           <template #cell-state="{ row }"><span class="badge">{{ t(`supplier.statuses.${row.state}`) }}</span></template>
           <template #cell-check_result="{ row }">{{ t(`supplier.check.${row.check_result}`) }}</template>
           <template #cell-native_status="{ row }">{{ row.native_status || '—' }}<span v-if="row.schedulable === false"> · {{ t('supplier.unschedulable') }}</span></template>
@@ -52,6 +65,7 @@
                 <button v-if="admin && row.state === 'pending'" class="btn btn-secondary btn-sm" @click="openAction('rejectWithdrawal', row.id)">{{ t('supplier.reject') }}</button>
                 <button v-if="!admin && row.confirmation_required" class="btn btn-secondary btn-sm" @click="confirmWechat(row.id)">{{ t('supplier.confirmWechat') }}</button>
               </template>
+              <button v-if="admin && tab === 'earnings'" class="btn btn-secondary btn-sm" @click="openModelCosts(row)">{{ t('supplier.modelCosts') }}</button>
               <button v-if="admin && tab === 'earnings' && !row.reversed" class="btn btn-secondary btn-sm" @click="openAction('reverse', row.id)">{{ t('supplier.reverse') }}</button>
             </div>
           </template>
@@ -119,6 +133,15 @@
       <template #footer><button class="btn btn-secondary" :disabled="saving" @click="closeDialog">{{ t('supplier.cancel') }}</button><button form="supplier-review" type="submit" class="btn btn-primary" :disabled="saving">{{ t('supplier.save') }}</button></template>
     </BaseDialog>
 
+    <ModelCostDialog
+      v-if="admin && dialog === 'model-costs'"
+      :rules="modelCosts"
+      :initial="costTarget"
+      :saving="saving"
+      @close="closeDialog"
+      @save="saveModelCost"
+    />
+
     <BaseDialog :show="dialog === 'settings'" :title="t('supplier.settings')" @close="closeDialog">
       <form v-if="settings" id="supplier-settings" class="space-y-4" @submit.prevent="saveSettings">
         <p class="text-xs text-gray-500">{{ t('supplier.terms') }}</p>
@@ -177,13 +200,14 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
+import ModelCostDialog from './ModelCostDialog.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import { useStepUp, isStepUpCancelled } from '@/composables/useStepUp'
 import { useAppStore } from '@/stores/app'
 import { getAll as getGroups } from '@/api/admin/groups'
 import { parseAuthorization } from './authorization'
-import { supplierAPI, type AdmissionRule, type SettlementSettings, type SupplierQuote, type HostingAccount, type Earning, type Withdrawal, type SupplierAudit, type SupplierSummary, type SupplierTab } from '@/api/supplier'
+import { supplierAPI, type ModelCostRule, type ModelCostChange, type AdmissionRule, type SettlementSettings, type SupplierQuote, type HostingAccount, type Earning, type Withdrawal, type SupplierAudit, type SupplierSummary, type SupplierTab } from '@/api/supplier'
 
 const props = withDefaults(defineProps<{ admin?: boolean }>(), { admin: false })
 const { t } = useI18n()
@@ -214,6 +238,8 @@ const editRule = ref(false)
 const rulePlatform = ref<HostingAccount['platform']>('openai')
 const ruleEnabled = ref(false)
 const rules = ref<AdmissionRule[]>([])
+const modelCosts = ref<ModelCostRule[]>([])
+const costTarget = ref<Pick<Earning, 'platform' | 'model'>>()
 const review = reactive({ action: 'approve', concurrency: 3, priority: 50, proxy: '', groups: [] as number[], note: '' })
 const groups = ref<{ id: number; name: string }[]>([])
 const action = ref('')
@@ -228,12 +254,12 @@ const payoutDetails = ref('')
 const actionLabel = computed(() => t(`supplier.${({ paid: 'markPaid', rejectWithdrawal: 'reject' } as Record<string,string>)[action.value] || action.value}`))
 const columns = computed(() => {
   const keys = tab.value === 'accounts' ? ['id','name','platform','state','check_result','native_status','requests','tokens','earned','review_note']
-    : tab.value === 'earnings' ? ['id','account_name','model','input_tokens','output_tokens','cache_tokens','image_count','balance_cost','subscription_cost','platform_cost','profit','amount','platform_share','exclusion','available_at']
+    : tab.value === 'earnings' ? ['id','account_name','platform','model','cost_mode','input_tokens','output_tokens','cache_tokens','image_count','balance_cost','collected_cost','subscription_cost','platform_cost','profit','amount','platform_share','exclusion','available_at']
     : tab.value === 'withdrawals' ? ['id','amount','channel','usd_cny','fee_cents','net_cents','state','payment_reference','note','created_at']
     : ['id','actor_id','supplier_id','action','resource_id','details','created_at']
   if (props.admin && tab.value !== 'audit') keys.splice(1, 0, 'supplier_id')
   if (tab.value !== 'audit') keys.push('actions')
-  const labels: Record<string,string> = { check_result:'checkResult', image_count:'imageCount', fee_cents:'fee',net_cents:'net',usd_cny:'exchange',platform_cost:'cost',platform_share:'platformShare',native_status:'nativeStatus', review_note:'reviewNote', account_name:'name', supplier_id:'supplier', input_tokens:'input', output_tokens:'output', cache_tokens:'cache', balance_cost:'billed', subscription_cost:'subscriptionBilled', amount:tab.value==='earnings'?'earned':'amount', available_at:'maturity', payment_reference:'paymentReference', created_at:'createdAt', actor_id:'actor', resource_id:'resource' }
+  const labels: Record<string,string> = { cost_mode:'costMode', collected_cost:'collected', check_result:'checkResult', image_count:'imageCount', fee_cents:'fee',net_cents:'net',usd_cny:'exchange',platform_cost:'cost',platform_share:'platformShare',native_status:'nativeStatus', review_note:'reviewNote', account_name:'name', supplier_id:'supplier', input_tokens:'input', output_tokens:'output', cache_tokens:'cache', balance_cost:'billed', subscription_cost:'subscriptionBilled', amount:tab.value==='earnings'?'earned':'amount', available_at:'maturity', payment_reference:'paymentReference', created_at:'createdAt', actor_id:'actor', resource_id:'resource' }
   return keys.map(key => ({ key, label: t(`supplier.${labels[key] || key}`) }))
 })
 function date(value: string) { return value ? new Date(value).toLocaleString() : '—' }
@@ -260,6 +286,19 @@ async function openWithdrawal(preferWechat: boolean | MouseEvent = false) {
     operationID.value=crypto.randomUUID()
     dialog.value='withdraw'
   } catch(e) { report(e) }
+}
+async function openModelCosts(row?: Pick<Earning, 'platform' | 'model'>) {
+  if (!props.admin) return
+  try {
+    const rules = await supplierAPI.modelCosts()
+    if (!props.admin) return
+    modelCosts.value = rules
+    costTarget.value = row && { platform: row.platform, model: row.model.trim() }
+    dialog.value = 'model-costs'
+  } catch (e) { report(e) }
+}
+async function saveModelCost(change: ModelCostChange) {
+  if (props.admin) await perform(() => supplierAPI.mutate(true, 'model-costs', change))
 }
 async function openSettings() {
   try { settings.value = await supplierAPI.settings(true); dialog.value='settings' } catch(e) {report(e)}

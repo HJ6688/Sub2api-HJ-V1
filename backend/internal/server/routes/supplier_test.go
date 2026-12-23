@@ -31,11 +31,13 @@ func TestSupplierAdminAccessAndStepUp(t *testing.T) {
 		})
 		registerSupplierAdminRoutes(admin, h, func(c *gin.Context) { c.AbortWithStatus(428) })
 		registerSupplierUserRoutes(engine.Group("/api/v1"), h)
-		require.Len(t, engine.Routes(), 30)
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/suppliers/withdrawals/1/review", nil)
-		req.Header.Set("x-api-key", tc.key)
-		rec := httptest.NewRecorder()
-		engine.ServeHTTP(rec, req)
-		require.Equal(t, tc.status, rec.Code)
+		require.Len(t, engine.Routes(), 32)
+		for _, path := range []string{"withdrawals/1/review", "model-costs"} {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/suppliers/"+path, nil)
+			req.Header.Set("x-api-key", tc.key)
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, req)
+			require.Equal(t, tc.status, rec.Code, path)
+		}
 	}
 }

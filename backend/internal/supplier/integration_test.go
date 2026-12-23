@@ -143,6 +143,7 @@ func TestSupplierEndToEnd(t *testing.T) {
 	require.True(t, a.Schedulable)
 	require.Contains(t, a.GroupIDs, group)
 	billing := repository.NewUsageBillingRepository(client, db)
+	require.NoError(t, s.SaveModelCost(ctx, actor, supplier.ModelCostRule{Platform: "openai", Model: "test", Mode: "native"}))
 	cmd := func(r string, cost float64, user int64) *service.UsageBillingCommand {
 		zero := 0.0
 		return &service.UsageBillingCommand{AccountStatsCostUSD: &zero, UserID: user, APIKeyID: 99, AccountID: native, RequestID: r, Model: "test", BalanceCost: cost, InputTokens: 500, OutputTokens: 200, CacheReadTokens: 100}
@@ -292,6 +293,130 @@ func TestSupplierEndToEnd(t *testing.T) {
 	var noHold int
 	require.NoError(t, db.QueryRow("SELECT count(*) FROM hj_supplier_earnings WHERE request_id='batch-hold'").Scan(&noHold))
 	require.Zero(t, noHold)
+	t.Run("model cost versions", func(t *testing.T) {
+		customer := newUser("model-cost")
+		// Fixtures with the pre-hj006 columns only must not inherit a later override.
+		_, e := db.Exec(`INSERT INTO hj_supplier_earnings
+          (supplier_id,hosting_id,account_id,request_id,api_key_id,model,input_tokens,output_tokens,cache_tokens,image_count,
+           balance_cost,subscription_cost,collected_cost,share_bps,subscription_share_bps,amount,available_at,basis,platform_cost,profit,platform_share)
+          VALUES ($1,$2,$3,'old-profit',99,'mixed',0,0,0,0,10,0,10,7000,7000,4.2,NOW(),'profit_v1',4,6,1.8),
+                 ($1,$2,$3,'old-legacy',99,'mixed',0,0,0,0,10,0,10,5000,5000,5,NOW(),'legacy',NULL,NULL,NULL)`, owner, id, native)
+		require.NoError(t, e)
+		order := func(request, model string) *service.UsageBillingCommand {
+			c := cmd(request, 10, customer)
+			c.Model = model
+			c.AccountStatsCostUSD = nil
+			return c
+		}
+		expect := func(request, cost, want, platform string) {
+			t.Helper()
+			var gotCost, got, gotPlatform string
+			require.NoError(t, db.QueryRow(`SELECT round(platform_cost,8)::text,amount::text,round(platform_share,8)::text
+                FROM hj_supplier_earnings WHERE request_id=$1`, request).Scan(&gotCost, &got, &gotPlatform))
+			require.Equal(t, []string{cost, want, platform}, []string{gotCost, got, gotPlatform}, request)
+		}
+		rule := supplier.ModelCostRule{Platform: "openai", Model: "mixed", Mode: "operating", Method: "usage",
+			InputPerMillion: "2", OutputPerMillion: "4", ImageEach: "0.25", CacheReadPerMillion: "1", CacheWritePerMillion: "2"}
+		require.NoError(t, s.SaveModelCost(ctx, actor, rule))
+		require.ErrorIs(t, s.SaveModelCost(ctx, actor, rule), supplier.ErrConflict)
+		other := rule
+		other.Platform = "gemini"
+		other.Model = "new-model"
+		require.NoError(t, s.SaveModelCost(ctx, actor, other))
+		rules, e := s.ModelCosts(ctx)
+		require.NoError(t, e)
+		require.Len(t, rules, 3)
+		require.Equal(t, "2.00000000", rules[1]["input_per_million"])
+		version := func() int64 {
+			var rid int64
+			require.NoError(t, db.QueryRow("SELECT id FROM hj_supplier_model_costs WHERE active AND model='mixed' AND platform='openai'").Scan(&rid))
+			return rid
+		}
+		rule.ID = version()
+		originalID := rule.ID
+		usage := order("mixed-usage", "mixed")
+		usage.InputTokens, usage.OutputTokens = 100000, 50000
+		usage.CacheReadTokens, usage.CacheCreationTokens, usage.ImageCount = 50000, 25000, 2
+		// 0.20 input + 0.20 output + 0.05 read + 0.05 write + 0.50 images.
+		gross := order("no-override", "new-model")
+		nativeOrder := order("explicit-native", "test")
+		nativeOrder.AccountStatsCostUSD = &platformCost
+		batch, e := billing.ApplyBatch(ctx, []*service.UsageBillingCommand{usage, gross, nativeOrder})
+		require.NoError(t, e)
+		for _, result := range batch {
+			require.NoError(t, result.Err)
+			require.True(t, result.Result.Applied)
+		}
+		expect("mixed-usage", "1.00000000", "6.30000000", "2.70000000")
+		expect("no-override", "0.00000000", "7.00000000", "3.00000000")
+		expect("explicit-native", "4.00000000", "4.20000000", "1.80000000")
+		var balance string
+		require.NoError(t, db.QueryRow("SELECT round(balance,8)::text FROM users WHERE id=$1", customer).Scan(&balance))
+		require.Equal(t, "70.00000000", balance)
+		rule.Method, rule.Value = "fixed", "12"
+		require.NoError(t, s.SaveModelCost(ctx, actor, rule))
+		require.ErrorIs(t, s.SaveModelCost(ctx, actor, rule), supplier.ErrConflict)
+		_, e = billing.Apply(ctx, order("fixed-loss", "mixed"))
+		require.NoError(t, e)
+		expect("fixed-loss", "12.00000000", "0.00000000", "-2.00000000")
+		rule.ID, rule.Method, rule.Value = version(), "percent", "10"
+		require.NoError(t, s.SaveModelCost(ctx, actor, rule))
+		quota := order("quota-operation", "mixed")
+		quota.UserID, quota.SubscriptionID, quota.BalanceCost, quota.SubscriptionCost = consumer, &subID, 0, 10
+		_, e = billing.Apply(ctx, quota)
+		require.NoError(t, e)
+		expect("quota-operation", "1.00000000", "6.30000000", "2.70000000")
+		rule.ID, rule.Mode = version(), "gross"
+		require.NoError(t, s.SaveModelCost(ctx, actor, rule))
+		explicit := order("explicit-gross", "mixed")
+		explicit.AccountStatsCostUSD = &platformCost
+		_, e = billing.Apply(ctx, explicit)
+		require.NoError(t, e)
+		expect("explicit-gross", "0.00000000", "7.00000000", "3.00000000")
+		rule.ID, rule.Mode = version(), "default"
+		require.NoError(t, s.SaveModelCost(ctx, actor, rule))
+		require.ErrorIs(t, s.SaveModelCost(ctx, actor, rule), supplier.ErrConflict)
+		// A retry after a change cannot move earnings to another rule.
+		replay, e := billing.Apply(ctx, usage)
+		require.NoError(t, e)
+		require.False(t, replay.Applied)
+		expect("mixed-usage", "1.00000000", "6.30000000", "2.70000000")
+		debt := order("reset-to-default", "mixed")
+		debt.BalanceCost = 60
+		_, e = billing.Apply(ctx, debt)
+		require.NoError(t, e)
+		expect("reset-to-default", "0.00000000", "35.00000000", "15.00000000")
+		ledger, e := s.Earnings(ctx, owner, false, 100, 0)
+		require.NoError(t, e)
+		require.Equal(t, "gross", ledger[0]["cost_mode"])
+		require.Nil(t, ledger[0]["cost_rule_id"])
+		require.Equal(t, "uncollected_debt", ledger[0]["exclusion"])
+		found := false
+		oldRows := 0
+		for _, entry := range ledger {
+			switch entry["basis"] {
+			case "profit_v1":
+				oldRows++
+				require.Equal(t, "native", entry["cost_mode"])
+				require.Nil(t, entry["cost_rule_id"])
+				require.Equal(t, "4.20000000", entry["amount"])
+			case "legacy":
+				oldRows++
+				require.Equal(t, "legacy", entry["cost_mode"])
+				require.Equal(t, "5.00000000", entry["amount"])
+			}
+			if entry["cost_rule_id"] == float64(originalID) {
+				found = true
+				require.Equal(t, "operating", entry["cost_mode"])
+				require.Equal(t, "usage", entry["cost_method"])
+				require.Equal(t, float64(75000), entry["cache_tokens"])
+				require.Equal(t, float64(50000), entry["cache_read_tokens"])
+				require.Equal(t, float64(25000), entry["cache_write_tokens"])
+			}
+		}
+		require.True(t, found)
+		require.Equal(t, 2, oldRows)
+	})
 	require.NoError(t, s.ChangeAccountState(ctx, owner, id, "pause", false))
 	require.NoError(t, s.ChangeAccountState(ctx, owner, id, "resume", false))
 	require.NoError(t, s.ChangeAccountState(ctx, actor, id, "pause", true))
