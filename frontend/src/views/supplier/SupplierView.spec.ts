@@ -14,7 +14,9 @@ vi.mock('@/stores/app', () => ({ useAppStore: () => ({showError: vi.fn(),showSuc
 vi.mock('@/composables/useStepUp', () => ({ useStepUp: () => ({run:(work:()=>unknown)=>work()}),isStepUpCancelled:()=>false }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template:'<main><slot /></main>' } }))
 vi.mock('@/components/auth/TotpStepUpDialog.vue', () => ({ default: { template:'<div />' } }))
-vi.mock('@/components/common/DataTable.vue', () => ({ default: { template:'<div />' } }))
+vi.mock('@/components/common/DataTable.vue', () => ({
+  default: { props: ['data'], template: '<div><slot v-for="item in data" name="cell-actions" :row="item" /></div>' }
+}))
 vi.mock('@/components/common/BaseDialog.vue', () => ({
   default: {props:['show'],template:'<section v-if="show"><slot /><slot name="footer" /></section>'}
 }))
@@ -29,7 +31,7 @@ beforeEach(()=>{
   api.list.mockResolvedValue([])
   api.summary.mockResolvedValue({available:'35',frozen:false})
   api.settings.mockResolvedValue({channels:['alipay','wechat'],wechat_oauth:true,wechat_bound:true,
-    hold_days:7,usd_cny:'7.2',fee_mode:'percent',fee_value:'1',minimum_withdrawal:'10',revision:3})
+    gift_percent:'0',limits:{},hold_days:7,usd_cny:'7.2',fee_mode:'percent',fee_value:'1',minimum_withdrawal:'10',revision:3})
   api.rules.mockResolvedValue([])
   api.modelCosts.mockResolvedValue([])
   api.quote.mockResolvedValue({net_cents:21384,fee_cents:216,usd_cny:'7.2',revision:3})
@@ -143,5 +145,35 @@ describe('supplier workflows',()=>{
     await reset.trigger('submit')
     await flushPromises()
     expect(api.mutate).toHaveBeenLastCalledWith(true, 'model-costs', { id: 33, platform: 'openai', model: 'example', mode: 'default' })
+  })
+  it('saves all six site caps separately from the gift share basis', async () => {
+    const wrapper = render(true)
+    await flushPromises()
+    await wrapper.findAll('button').find(b => b.text() === '结算设置')!.trigger('click')
+    await flushPromises()
+    const form = wrapper.get('#supplier-settings')
+    const limits = { day_amount: '9.12', month_amount: '100', day_requests: '10', month_requests: '300', day_tokens: '8000', month_tokens: '240000' }
+    for (const [key, value] of Object.entries(limits)) await form.get('[name="' + key + '"]').setValue(value)
+    await form.get('[name="gift_percent"]').setValue('20')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(api.mutate).toHaveBeenCalledWith(true, 'settings', expect.objectContaining({ limits, gift_percent: '20', revision: 3 }))
+  })
+  it('shows consumption and validates the owner cap before saving a versioned edit', async () => {
+    api.list.mockResolvedValue([{ id: 11, name: 'test', state: 'active', limit_revision: 4,
+      limits: {}, site_limits: { day_requests: '20' }, usage: { day_requests: '5' } }])
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.findAll('button').find(b => b.text() === '贡献限额')!.trigger('click')
+    const form = wrapper.get('#supplier-limits')
+    expect(form.text()).toContain('已用 5 · 全站上限 20')
+    const input = form.get('[name="day_requests"]')
+    await input.setValue('21')
+    expect((input.element as HTMLInputElement).checkValidity()).toBe(false)
+    await input.setValue('12')
+    expect((input.element as HTMLInputElement).checkValidity()).toBe(true)
+    await form.trigger('submit')
+    await flushPromises()
+    expect(api.mutate).toHaveBeenCalledWith(false, 'accounts/11/limits', { revision: 4, limits: { day_requests: '12' } })
   })
 })

@@ -6,12 +6,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"math"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/shopspring/decimal"
 )
 
-// Use one SQL statement per native billing transaction, including batch lanes.
+// Price the entire batch together, without changing native customer charges.
 // No user ID, customer key or request content is returned by supplier views.
 type billingRow struct {
 	Seq          int      `json:"seq"`
@@ -67,7 +68,8 @@ func Accrue(ctx context.Context, tx *sql.Tx, cmds []*service.UsageBillingCommand
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `WITH usage_rows AS (
+	dayEnd, monthEnd := periodEnds(time.Now())
+	posted, err := tx.QueryContext(ctx, `WITH usage_rows AS (
  SELECT x.*,COALESCE(g.debit_gift,0) AS debit,
  sum(x.collected) OVER (PARTITION BY x.customer ORDER BY x.seq ROWS UNBOUNDED PRECEDING) running,
  sum(x.collected) OVER (PARTITION BY x.customer) total
@@ -102,7 +104,7 @@ func Accrue(ctx context.Context, tx *sql.Tx, cmds []*service.UsageBillingCommand
  ), split AS (
  SELECT *,CASE WHEN supplier_id=customer OR profit IS NULL OR profit<=0 THEN 0
  ELSE trunc(profit*$2::numeric/10000,8) END AS earned FROM bill
- )
+ ), posted AS (
  INSERT INTO hj_supplier_earnings
  (supplier_id,hosting_id,account_id,request_id,api_key_id,model,input_tokens,output_tokens,cache_tokens,image_count,
  balance_cost,subscription_cost,collected_cost,share_bps,subscription_share_bps,platform_cost,profit,platform_share,basis,
@@ -113,6 +115,21 @@ func Accrue(ctx context.Context, tx *sql.Tx, cmds []*service.UsageBillingCommand
  WHEN balance>collected THEN 'uncollected_debt'
  WHEN gift>0 AND eligible=0 THEN 'gift_only' WHEN profit<=0 THEN 'no_profit' ELSE '' END,
  NOW()+make_interval(days=>hold_days),rule_id,cost,cache_read,cache_write,gift,gift_percent,eligible
- FROM split ON CONFLICT (request_id,api_key_id) DO NOTHING`, string(raw), SupplierBPS)
-	return err
+ FROM split ON CONFLICT (request_id,api_key_id) DO NOTHING`+countPostedUsage, string(raw), SupplierBPS, dayEnd, monthEnd)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = posted.Close() }()
+	ids := make([]int64, 0, len(rows))
+	for posted.Next() {
+		var id int64
+		if err = posted.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err = posted.Err(); err != nil {
+		return err
+	}
+	return syncLimits(ctx, tx, ids)
 }

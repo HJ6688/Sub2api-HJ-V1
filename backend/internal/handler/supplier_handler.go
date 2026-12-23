@@ -135,6 +135,17 @@ func (h *SupplierHandler) ReviewAccount(c *gin.Context) {
 	}
 	supplierResult(c, gin.H{"id": id}, h.svc.ReviewAccount(c.Request.Context(), supplierActor(c), id, in))
 }
+func (h *SupplierHandler) SaveLimits(c *gin.Context) {
+	id, ok := supplierID(c)
+	if !ok {
+		return
+	}
+	var in supplier.LimitUpdate
+	if !supplierBind(c, &in) {
+		return
+	}
+	supplierResult(c, gin.H{"id": id}, h.svc.SaveLimits(c.Request.Context(), supplierActor(c), id, in))
+}
 func (h *SupplierHandler) AccountState(c *gin.Context)      { h.accountState(c, false) }
 func (h *SupplierHandler) AdminAccountState(c *gin.Context) { h.accountState(c, true) }
 func (h *SupplierHandler) accountState(c *gin.Context, admin bool) {

@@ -1688,6 +1688,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"passive_usage_7d_reset",
 		"passive_usage_7d_oi_utilization",
 		"passive_usage_7d_oi_reset",
+		"hj_supplier_limit_until",
 		"quota_limit",
 		"quota_used",
 		"quota_daily_limit",

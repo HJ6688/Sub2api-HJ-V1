@@ -200,5 +200,21 @@ export default {
   "giftCost": "Gift portion",
   "giftApplied": "{rate}% eligible",
   "gift_only": "Gift credit excluded",
-  "eligibleIncome": "Eligible income (USD)"
+  "eligibleIncome": "Eligible income (USD)",
+  "limits": "Contribution limits",
+  "personalLimitHint": "Personal limits cannot exceed site limits. Leave blank or enter 0 to inherit. Hitting any limit pauses new scheduling. In-flight requests still settle. Periods reset in the site time zone.",
+  "siteLimitHint": "Site limits apply per hosted account. Blank or 0 means unlimited. Amounts include balance and quota charges. Tokens include cache reads and writes.",
+  "usedLimit": "Used {used} · Site limit {cap}",
+  "limitReached": "Limit reached until {time}",
+  "unlimited": "Unlimited",
+  "followSite": "Inherit site limit",
+  "aboveLimit": "The limit cannot exceed the site limit",
+  "limitNames": {
+    "day_amount": "Daily USD",
+    "month_amount": "Monthly USD",
+    "day_requests": "Daily requests",
+    "month_requests": "Monthly requests",
+    "day_tokens": "Daily tokens",
+    "month_tokens": "Monthly tokens"
+  }
 }

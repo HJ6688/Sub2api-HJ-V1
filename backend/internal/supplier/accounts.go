@@ -336,11 +336,22 @@ func (s *Service) ChangeAccountState(ctx context.Context, actor, id int64, actio
 func (s *Service) Accounts(ctx context.Context, owner int64, admin bool, limit, offset int) ([]map[string]any, error) {
 	return queryJSON(ctx, s.db, `SELECT jsonb_build_object('id',h.id,'supplier_id',h.supplier_id,'account_id',h.account_id,
       'name',h.name,'platform',h.platform,'type',h.account_type,'state',h.state,'share_bps',h.share_bps,
-      'subscription_share_bps',h.subscription_share_bps,'hold_days',(SELECT hold_days FROM hj_supplier_settings),'review_note',h.review_note,
+      'subscription_share_bps',h.subscription_share_bps,'hold_days',s.hold_days,'review_note',h.review_note,
       'admin_paused',h.admin_paused,'check_result',h.check_result,
  'requests',stats.requests,'tokens',stats.tokens,'earned',stats.earned::text,
+ 'limits',h.contribution_limits,'site_limits',s.contribution_limits,'limit_revision',h.limit_revision,
+ 'limited_until',hj_supplier_limit_end(u,s.contribution_limits,h.contribution_limits),
+ 'usage',jsonb_build_object(
+    'day_amount',CASE WHEN u.day_end>now() THEN u.day_amount::text ELSE '0' END,
+    'day_requests',CASE WHEN u.day_end>now() THEN u.day_requests::text ELSE '0' END,
+    'day_tokens',CASE WHEN u.day_end>now() THEN u.day_tokens::text ELSE '0' END,
+    'month_amount',CASE WHEN u.month_end>now() THEN u.month_amount::text ELSE '0' END,
+    'month_requests',CASE WHEN u.month_end>now() THEN u.month_requests::text ELSE '0' END,
+    'month_tokens',CASE WHEN u.month_end>now() THEN u.month_tokens::text ELSE '0' END),
  'native_status',a.status,'schedulable',a.schedulable,'created_at',h.created_at)
       FROM hj_supplier_accounts h LEFT JOIN accounts a ON a.id=h.account_id
+ CROSS JOIN hj_supplier_settings s
+ LEFT JOIN hj_supplier_period_usage u ON u.hosting_id=h.id
  LEFT JOIN LATERAL (
  SELECT count(*) requests,COALESCE(sum(e.input_tokens+e.output_tokens+e.cache_tokens),0) tokens,
  COALESCE(sum(e.amount+COALESCE(r.amount,0)),0) earned

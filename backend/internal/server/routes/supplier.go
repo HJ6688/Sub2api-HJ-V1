@@ -26,6 +26,7 @@ func registerSupplierUserRoutes(authenticated *gin.RouterGroup, h *handler.Handl
 	r.POST("/accounts", h.Supplier.Submit)
 	r.POST("/accounts/:id/credentials", h.Supplier.ReplaceCredentials)
 	r.POST("/accounts/:id/state", h.Supplier.AccountState)
+	r.POST("/accounts/:id/limits", h.Supplier.SaveLimits)
 	r.GET("/earnings", h.Supplier.ListEarnings)
 	r.GET("/withdrawals", h.Supplier.ListWithdrawals)
 	r.POST("/withdrawals", h.Supplier.Withdraw)

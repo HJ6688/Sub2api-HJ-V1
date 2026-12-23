@@ -1,6 +1,12 @@
 import { apiClient } from './client'
 
+export type ContributionLimits = Partial<Record<'day_amount' | 'day_requests' | 'day_tokens' | 'month_amount' | 'month_requests' | 'month_tokens', string>>
 export interface HostingAccount {
+  limits: ContributionLimits
+  site_limits: ContributionLimits
+  usage: ContributionLimits
+  limited_until: string | null
+  limit_revision: number
   id: number; supplier_id: number; account_id: number | null; name: string
   platform: 'openai' | 'anthropic' | 'gemini'; type: 'oauth' | 'apikey' | 'setup-token'
   state: string; share_bps: number; subscription_share_bps: number; hold_days: number
@@ -52,6 +58,7 @@ export interface SupplierSummary {
 export type SupplierTab = 'accounts' | 'earnings' | 'withdrawals' | 'audit'
 export interface SupplierAudit { id: number; actor_id: number; supplier_id: number; action: string; resource_id: number; details: Record<string, unknown>; created_at: string }
 export interface SettlementSettings {
+  limits: ContributionLimits
   gift_percent: string
   wechat_oauth: boolean; wechat_bound: boolean
   hold_days: number; minimum_withdrawal: string; usd_cny: string

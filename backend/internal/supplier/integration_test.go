@@ -512,6 +512,79 @@ func TestSupplierEndToEnd(t *testing.T) {
 		require.True(t, found)
 		require.Equal(t, 2, oldRows)
 	})
+	t.Run("site and supplier caps", func(t *testing.T) {
+		policy, e := s.Settings(ctx)
+		require.NoError(t, e)
+		limits := supplier.ContributionLimits{"day_amount": "10", "month_amount": "100", "day_requests": "5", "month_requests": "40", "day_tokens": "8000", "month_tokens": "20000"}
+		policy.Limits = limits
+		require.NoError(t, s.SaveSettings(ctx, actor, policy))
+		allowed := func(want bool) {
+			t.Helper()
+			account, e := ar.GetByID(ctx, native)
+			require.NoError(t, e)
+			require.Equal(t, want, account.IsSchedulable())
+			require.Equal(t, want, account.IsCredentialUsableForShadow())
+		}
+		allowed(false)
+		// Simulate an elapsed period, preserving every posted earning.
+		_, e = db.Exec("UPDATE hj_supplier_period_usage SET day_end=now()-interval '1 day',month_end=now()-interval '1 day' WHERE hosting_id=$1", id)
+		require.NoError(t, e)
+		update := supplier.LimitUpdate{Revision: 1, Limits: supplier.ContributionLimits{"day_amount": "11"}}
+		require.ErrorIs(t, s.SaveLimits(ctx, owner, id, update), supplier.ErrInvalid)
+		update.Limits = supplier.ContributionLimits{"day_requests": "2", "month_tokens": "2400"}
+		require.ErrorIs(t, s.SaveLimits(ctx, consumer, id, update), supplier.ErrConflict)
+		require.NoError(t, s.SaveLimits(ctx, owner, id, update))
+		require.ErrorIs(t, s.SaveLimits(ctx, owner, id, update), supplier.ErrConflict)
+		allowed(true)
+		user := newUser("limited")
+		c1, c2 := cmd("limit-one", 2, user), cmd("limit-two", 2, user)
+		_, e = billing.Apply(ctx, c1)
+		require.NoError(t, e)
+		_, e = billing.Apply(ctx, c1)
+		require.NoError(t, e)
+		allowed(true)
+		_, e = billing.Apply(ctx, c2)
+		require.NoError(t, e)
+		allowed(false)
+		var count, tokenCount int64
+		var end, day, month time.Time
+		readUsage := func() {
+			t.Helper()
+			require.NoError(t, db.QueryRow(`SELECT day_requests,month_tokens,day_end,month_end,
+                to_timestamp((a.extra->>'hj_supplier_limit_until')::bigint)
+                FROM hj_supplier_period_usage u JOIN hj_supplier_accounts h ON h.id=u.hosting_id JOIN accounts a ON a.id=h.account_id
+                WHERE u.hosting_id=$1`, id).Scan(&count, &tokenCount, &day, &month, &end))
+		}
+		readUsage()
+		require.EqualValues(t, 2, count)
+		require.True(t, day.Equal(end))
+		// In-flight requests still settle, extending the stop to month end.
+		_, e = billing.Apply(ctx, cmd("limit-inflight", 3, user))
+		require.NoError(t, e)
+		readUsage()
+		require.EqualValues(t, 2400, tokenCount)
+		require.True(t, month.Equal(end))
+		data, e := s.Accounts(ctx, owner, false, 10, 0)
+		require.NoError(t, e)
+		require.NotNil(t, data[0]["limited_until"])
+		require.Contains(t, fmt.Sprint(data[0]["usage"]), "day_requests:3")
+		update.Revision = 2
+		update.Limits = supplier.ContributionLimits{}
+		require.NoError(t, s.SaveLimits(ctx, owner, id, update))
+		allowed(true)
+		_, e = billing.Apply(ctx, cmd("limit-site", 3, user))
+		require.NoError(t, e)
+		allowed(false)
+		require.NoError(t, s.ChangeAccountState(ctx, actor, id, "pause", true))
+		policy, e = s.Settings(ctx)
+		require.NoError(t, e)
+		policy.Limits = supplier.ContributionLimits{}
+		require.NoError(t, s.SaveSettings(ctx, actor, policy))
+		allowed(false)
+		require.ErrorIs(t, s.ChangeAccountState(ctx, owner, id, "resume", false), supplier.ErrConflict)
+		require.NoError(t, s.ChangeAccountState(ctx, actor, id, "resume", true))
+		allowed(true)
+	})
 	require.NoError(t, s.ChangeAccountState(ctx, owner, id, "pause", false))
 	require.NoError(t, s.ChangeAccountState(ctx, owner, id, "resume", false))
 	require.NoError(t, s.ChangeAccountState(ctx, actor, id, "pause", true))

@@ -3,21 +3,24 @@ package supplier
 import (
 	"context"
 	"database/sql"
-	"github.com/shopspring/decimal"
+	"encoding/json"
 	"sort"
+
+	"github.com/shopspring/decimal"
 )
 
 type Settings struct {
-	GiftPercent string   `json:"gift_percent"`
-	WechatOAuth bool     `json:"wechat_oauth"`
-	WechatBound bool     `json:"wechat_bound"`
-	HoldDays    int      `json:"hold_days"`
-	Minimum     string   `json:"minimum_withdrawal"`
-	Exchange    string   `json:"usd_cny"`
-	FeeMode     string   `json:"fee_mode"`
-	FeeValue    string   `json:"fee_value"`
-	Revision    int64    `json:"revision"`
-	Channels    []string `json:"channels"`
+	Limits      ContributionLimits `json:"limits"`
+	GiftPercent string             `json:"gift_percent"`
+	WechatOAuth bool               `json:"wechat_oauth"`
+	WechatBound bool               `json:"wechat_bound"`
+	HoldDays    int                `json:"hold_days"`
+	Minimum     string             `json:"minimum_withdrawal"`
+	Exchange    string             `json:"usd_cny"`
+	FeeMode     string             `json:"fee_mode"`
+	FeeValue    string             `json:"fee_value"`
+	Revision    int64              `json:"revision"`
+	Channels    []string           `json:"channels"`
 }
 type Quote struct {
 	Revision int64  `json:"revision"`
@@ -31,11 +34,15 @@ type settingsReader interface {
 
 func (s *Service) settings(ctx context.Context, q settingsReader, lock bool) (Settings, error) {
 	var v Settings
-	query := `SELECT hold_days,minimum_withdrawal::text,COALESCE(usd_cny::text,''),fee_mode,fee_value::text,revision,gift_percent::text FROM hj_supplier_settings WHERE singleton`
+	var limits []byte
+	query := `SELECT hold_days,minimum_withdrawal::text,COALESCE(usd_cny::text,''),fee_mode,fee_value::text,revision,gift_percent::text,contribution_limits FROM hj_supplier_settings WHERE singleton`
 	if lock {
 		query += " FOR SHARE"
 	}
-	err := q.QueryRowContext(ctx, query).Scan(&v.HoldDays, &v.Minimum, &v.Exchange, &v.FeeMode, &v.FeeValue, &v.Revision, &v.GiftPercent)
+	err := q.QueryRowContext(ctx, query).Scan(&v.HoldDays, &v.Minimum, &v.Exchange, &v.FeeMode, &v.FeeValue, &v.Revision, &v.GiftPercent, &limits)
+	if err == nil {
+		err = json.Unmarshal(limits, &v.Limits)
+	}
 	v.Channels = []string{}
 	for name := range s.gateways {
 		v.Channels = append(v.Channels, name)
@@ -47,6 +54,10 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 	return s.settings(ctx, s.db, false)
 }
 func (s *Service) SaveSettings(ctx context.Context, actor int64, v Settings) error {
+	limits, err := v.Limits.encode(nil)
+	if err != nil {
+		return err
+	}
 	if v.GiftPercent == "" {
 		v.GiftPercent = "0"
 	}
@@ -78,12 +89,15 @@ func (s *Service) SaveSettings(ctx context.Context, actor int64, v Settings) err
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `UPDATE hj_supplier_settings SET hold_days=$1,minimum_withdrawal=$2,usd_cny=NULLIF($3,'')::numeric,fee_mode=$4,fee_value=$5,gift_percent=$7,revision=revision+1,updated_at=NOW() WHERE singleton AND revision=$6`, v.HoldDays, v.Minimum, v.Exchange, v.FeeMode, v.FeeValue, v.Revision, v.GiftPercent)
+	res, err := tx.ExecContext(ctx, `UPDATE hj_supplier_settings SET hold_days=$1,minimum_withdrawal=$2,usd_cny=NULLIF($3,'')::numeric,fee_mode=$4,fee_value=$5,gift_percent=$7,contribution_limits=$8::jsonb,revision=revision+1,updated_at=NOW() WHERE singleton AND revision=$6`, v.HoldDays, v.Minimum, v.Exchange, v.FeeMode, v.FeeValue, v.Revision, v.GiftPercent, limits)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return ErrConflict
+	}
+	if err = syncLimits(ctx, tx, nil); err != nil {
+		return err
 	}
 	v.Channels = nil
 	if err = audit(ctx, tx, actor, 0, "settings.update", 0, v); err != nil {

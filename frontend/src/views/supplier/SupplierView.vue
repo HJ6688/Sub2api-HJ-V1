@@ -48,7 +48,11 @@
           </template>
           <template #cell-state="{ row }"><span class="badge">{{ t(`supplier.statuses.${row.state}`) }}</span></template>
           <template #cell-check_result="{ row }">{{ t(`supplier.check.${row.check_result}`) }}</template>
-          <template #cell-native_status="{ row }">{{ row.native_status || '—' }}<span v-if="row.schedulable === false"> · {{ t('supplier.unschedulable') }}</span></template>
+          <template #cell-native_status="{ row }">
+            <span v-if="row.limited_until" class="block text-xs text-amber-600">
+              {{ t('supplier.limitReached', { time: date(row.limited_until) }) }}
+            </span>
+            {{ row.native_status || '—' }}<span v-if="row.schedulable === false"> · {{ t('supplier.unschedulable') }}</span></template>
           <template #cell-fee_cents="{ row }">{{ cny(row.fee_cents) }}</template>
           <template #cell-net_cents="{ row }">{{ cny(row.net_cents) }}</template>
           <template #cell-channel="{ row }">{{ row.channel ? t(`supplier.${row.channel}`) : '—' }}</template>
@@ -61,6 +65,7 @@
             <div class="flex flex-wrap gap-2">
               <template v-if="tab === 'accounts'">
                 <button v-if="admin && row.state === 'pending'" class="btn btn-secondary btn-sm" @click="openReview(row)">{{ t('supplier.review') }}</button>
+                <button v-if="['active','paused'].includes(row.state)" class="btn btn-secondary btn-sm" @click="openLimits(row)">{{ t('supplier.limits') }}</button>
                 <button v-if="row.state === 'active'" class="btn btn-secondary btn-sm" @click="openAction('pause', row.id)">{{ t('supplier.pause') }}</button>
                 <button v-if="row.state === 'paused' && (admin || !row.admin_paused)" class="btn btn-secondary btn-sm" @click="openAction('resume', row.id)">{{ t('supplier.resume') }}</button>
                 <button v-if="!admin && !row.admin_paused && ['active','paused'].includes(row.state)" class="btn btn-secondary btn-sm" @click="openSubmission(row)">{{ t('supplier.renew') }}</button>
@@ -151,9 +156,20 @@
       @save="saveModelCost"
     />
 
+    <BaseDialog :show="dialog === 'limits'" :title="selected?.name || t('supplier.limits')" @close="closeDialog">
+      <form v-if="selected && dialog === 'limits'" id="supplier-limits" @submit.prevent="saveLimits">
+        <ContributionLimitsForm v-model="personalLimits" :account="selected" :readonly="admin || saving" />
+      </form>
+      <template #footer>
+        <button class="btn btn-secondary" @click="closeDialog">{{ t('supplier.cancel') }}</button>
+        <button v-if="!admin" form="supplier-limits" type="submit" class="btn btn-primary" :disabled="saving">{{ t('supplier.save') }}</button>
+      </template>
+    </BaseDialog>
+
     <BaseDialog :show="dialog === 'settings'" :title="t('supplier.settings')" @close="closeDialog">
       <form v-if="settings" id="supplier-settings" class="space-y-4" @submit.prevent="saveSettings">
         <p class="text-xs text-gray-500">{{ t('supplier.terms') }}</p>
+        <ContributionLimitsForm v-model="settings.limits" />
         <label class="block text-sm">{{ t('supplier.giftPercent') }}
           <input v-model.trim="settings.gift_percent" name="gift_percent" required inputmode="decimal" class="input mt-1" pattern="(100([.]0{1,8})?|(0|[1-9][0-9]?)([.][0-9]{1,8})?)" />
         </label>
@@ -213,6 +229,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
+import ContributionLimitsForm from './ContributionLimits.vue'
 import ModelCostDialog from './ModelCostDialog.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
@@ -220,7 +237,7 @@ import { useStepUp, isStepUpCancelled } from '@/composables/useStepUp'
 import { useAppStore } from '@/stores/app'
 import { getAll as getGroups } from '@/api/admin/groups'
 import { parseAuthorization } from './authorization'
-import { supplierAPI, type ModelCostRule, type ModelCostChange, type AdmissionRule, type SettlementSettings, type SupplierQuote, type HostingAccount, type Earning, type Withdrawal, type SupplierAudit, type SupplierSummary, type SupplierTab } from '@/api/supplier'
+import { supplierAPI, type ContributionLimits, type ModelCostRule, type ModelCostChange, type AdmissionRule, type SettlementSettings, type SupplierQuote, type HostingAccount, type Earning, type Withdrawal, type SupplierAudit, type SupplierSummary, type SupplierTab } from '@/api/supplier'
 
 const props = withDefaults(defineProps<{ admin?: boolean }>(), { admin: false })
 const { t } = useI18n()
@@ -312,6 +329,18 @@ async function openModelCosts(row?: Pick<Earning, 'platform' | 'model'>) {
 }
 async function saveModelCost(change: ModelCostChange) {
   if (props.admin) await perform(() => supplierAPI.mutate(true, 'model-costs', change))
+}
+const personalLimits = ref<ContributionLimits>({})
+function openLimits(row: HostingAccount) {
+  selected.value = row
+  personalLimits.value = { ...row.limits }
+  dialog.value = 'limits'
+}
+async function saveLimits() {
+  const row = selected.value
+  if (!row || props.admin) return
+  const data = { revision: row.limit_revision, limits: { ...personalLimits.value } }
+  await perform(() => supplierAPI.mutate(false, `accounts/${row.id}/limits`, data))
 }
 async function openSettings() {
   try { settings.value = await supplierAPI.settings(true); dialog.value='settings' } catch(e) {report(e)}

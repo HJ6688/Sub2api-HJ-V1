@@ -223,6 +223,9 @@ func (a *Account) IsSchedulable() bool {
 	if a.RateLimitResetAt != nil && now.Before(*a.RateLimitResetAt) {
 		return false
 	}
+	if a.getExtraFloat64("hj_supplier_limit_until") > float64(now.Unix()) {
+		return false
+	}
 	if a.TempUnschedulableUntil != nil && now.Before(*a.TempUnschedulableUntil) {
 		return false
 	}
@@ -250,6 +253,9 @@ func (a *Account) IsCredentialUsableForShadow() bool {
 	}
 	now := time.Now()
 	if a.AutoPauseOnExpired && a.ExpiresAt != nil && !now.Before(*a.ExpiresAt) {
+		return false
+	}
+	if a.getExtraFloat64("hj_supplier_limit_until") > float64(now.Unix()) {
 		return false
 	}
 	if a.TempUnschedulableUntil != nil && now.Before(*a.TempUnschedulableUntil) {

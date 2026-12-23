@@ -200,5 +200,21 @@ export default {
   "giftCost": "其中赠额",
   "giftApplied": "计入 {rate}%",
   "gift_only": "赠额未计入分成",
-  "eligibleIncome": "计入收入（USD）"
+  "eligibleIncome": "计入收入（USD）",
+  "limits": "贡献限额",
+  "personalLimitHint": "个人上限不能高于全站上限。留空或填 0 继承全站设置。任何一项触顶后停止新调度，已在途请求正常结算。按站点时区跨日或跨月重置。",
+  "siteLimitHint": "全站设置对每个托管账号分别生效。留空或填 0 表示该项不限制。金额统计余额扣费和套餐扣额，Token 含缓存读写。",
+  "usedLimit": "已用 {used} · 全站上限 {cap}",
+  "limitReached": "已达限额，{time} 解除本次限制",
+  "unlimited": "不限",
+  "followSite": "继承全站",
+  "aboveLimit": "不能高于全站上限",
+  "limitNames": {
+    "day_amount": "每日金额（USD）",
+    "month_amount": "每月金额（USD）",
+    "day_requests": "每日请求数",
+    "month_requests": "每月请求数",
+    "day_tokens": "每日 Token 数",
+    "month_tokens": "每月 Token 数"
+  }
 }
