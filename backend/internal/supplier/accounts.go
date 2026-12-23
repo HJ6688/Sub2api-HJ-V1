@@ -15,7 +15,13 @@ import (
 )
 
 func validTerms(in Review) bool {
-	return !(in.ShareBPS < 0 || in.ShareBPS > 10000 || in.SubscriptionShareBPS < 0 || in.SubscriptionShareBPS > 10000 || in.HoldDays < 0 || in.HoldDays > 90 || len(in.GroupIDs) == 0 || len(in.GroupIDs) > 100 || in.Concurrency < 1 || in.Concurrency > 100 || in.Priority < 0 || in.Priority > 10000 || (in.ProxyID != nil && *in.ProxyID < 1))
+	return in.ShareBPS >= 0 && in.ShareBPS <= 10000 &&
+		in.SubscriptionShareBPS >= 0 && in.SubscriptionShareBPS <= 10000 &&
+		in.HoldDays >= 0 && in.HoldDays <= 90 &&
+		len(in.GroupIDs) > 0 && len(in.GroupIDs) <= 100 &&
+		in.Concurrency >= 1 && in.Concurrency <= 100 &&
+		in.Priority >= 0 && in.Priority <= 10000 &&
+		(in.ProxyID == nil || *in.ProxyID >= 1)
 }
 
 type Service struct {
@@ -276,7 +282,9 @@ func (s *Service) ChangeAccountState(ctx context.Context, actor, id int64, actio
 	if blocked && !admin && action == "resume" {
 		return ErrConflict
 	}
-	if state == target && !(action == "pause" && admin && !blocked) {
+	// A supplier pause may still need to be escalated to an administrative hold.
+	addAdminHold := action == "pause" && admin && !blocked
+	if state == target && !addAdminHold {
 		return nil
 	}
 	if state == "retired" || state == "rejected" || (state == "pending" && action != "retire") {

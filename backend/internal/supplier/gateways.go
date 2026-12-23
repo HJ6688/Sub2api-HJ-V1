@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/shopspring/decimal"
@@ -39,6 +40,23 @@ func ConfiguredGateways() map[string]Gateway {
 	return result
 }
 
+// Keep resolution inside the operator-configured mount, including symlink targets.
+func readMountedSecret(path string) ([]byte, error) {
+	if path == "" {
+		return nil, ErrPayoutUnavailable
+	}
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return root.ReadFile(filepath.Base(path))
+}
+
+func WechatAppSecret() ([]byte, error) {
+	return readMountedSecret(os.Getenv("HJ_WECHAT_APP_SECRET_FILE"))
+}
+
 type alipayGateway struct {
 	client     *alipay.Client
 	app, scene string
@@ -47,7 +65,7 @@ type alipayGateway struct {
 
 func newAlipay() (*alipayGateway, error) {
 	g := &alipayGateway{app: os.Getenv("HJ_ALIPAY_APP_ID"), scene: os.Getenv("HJ_ALIPAY_SCENE")}
-	raw, err := os.ReadFile(os.Getenv("HJ_ALIPAY_PRIVATE_KEY_FILE"))
+	raw, err := readMountedSecret(os.Getenv("HJ_ALIPAY_PRIVATE_KEY_FILE"))
 	if err != nil || g.app == "" || g.scene == "" || json.Unmarshal([]byte(os.Getenv("HJ_ALIPAY_REPORT_JSON")), &g.report) != nil || len(g.report) == 0 {
 		return nil, ErrPayoutUnavailable
 	}

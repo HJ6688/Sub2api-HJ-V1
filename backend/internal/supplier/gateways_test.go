@@ -3,6 +3,8 @@ package supplier
 import (
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,4 +34,19 @@ func TestSupplierPayoutResponses(t *testing.T) {
 	require.Equal(t, "processing", confirmedTransfer("alipay", "UNKNOWN", "").State)
 	require.Equal(t, "paid", confirmedTransfer("alipay", "SUCCESS", "ref").State)
 	require.Equal(t, "failed", confirmedTransfer("wechat", "CANCELLED", "ref").State)
+}
+
+func TestSupplierMountedSecret(t *testing.T) {
+	root := t.TempDir()
+	inside := filepath.Join(root, "app-secret")
+	require.NoError(t, os.WriteFile(inside, []byte("test-fixture"), 0600))
+	data, err := readMountedSecret(inside)
+	require.NoError(t, err)
+	require.Equal(t, []byte("test-fixture"), data)
+	link := filepath.Join(t.TempDir(), "escape")
+	if err = os.Symlink(inside, link); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+	_, err = readMountedSecret(link)
+	require.Error(t, err)
 }

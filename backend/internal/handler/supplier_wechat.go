@@ -19,7 +19,7 @@ func supplierWechatConfig() (wechatOAuthConfig, bool) {
 	if err != nil || app == "" || dest.Scheme != "https" || dest.Hostname() == "" || dest.User != nil || dest.Path != "/supplier" || dest.RawQuery != "" || dest.Fragment != "" {
 		return wechatOAuthConfig{}, false
 	}
-	secret, err := os.ReadFile(os.Getenv("HJ_WECHAT_APP_SECRET_FILE"))
+	secret, err := supplier.WechatAppSecret()
 	if err != nil || strings.TrimSpace(string(secret)) == "" {
 		return wechatOAuthConfig{}, false
 	}

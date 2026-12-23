@@ -85,7 +85,8 @@ func validateSubmission(in Submission) error {
 	if in.Platform != "openai" && in.Platform != "anthropic" && in.Platform != "gemini" {
 		return ErrInvalid
 	}
-	if in.Type != "oauth" && in.Type != "apikey" && !(in.Type == "setup-token" && in.Platform == "anthropic") {
+	claudeSetup := in.Type == "setup-token" && in.Platform == "anthropic"
+	if in.Type != "oauth" && in.Type != "apikey" && !claudeSetup {
 		return ErrInvalid
 	}
 	allowed := map[string]bool{"access_token": true, "refresh_token": true, "expires_at": true, "token_type": true, "scope": true, "account_id": true, "email": true, "project_id": true, "client_id": true, "id_token": true, "chatgpt_account_id": true, "chatgpt_user_id": true, "organization_id": true, "plan_type": true, "subscription_expires_at": true, "org_uuid": true, "account_uuid": true, "email_address": true, "tier_id": true, "oauth_type": true, "chatgpt_account_is_fedramp": true}
