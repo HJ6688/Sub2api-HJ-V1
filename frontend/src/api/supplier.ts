@@ -24,6 +24,9 @@ export interface ModelCostRule {
 export type ModelCostChange = ModelCostRule | (Pick<ModelCostRule, 'id' | 'platform' | 'model'> & { mode: 'default' })
 export interface Earning {
   platform: HostingAccount['platform']
+  gift_cost: string | null
+  gift_percent: string | null
+  eligible_income: string | null
   cost_rule_id: number | null
   cost_mode: ModelCostRule['mode'] | 'legacy'
   cost_method: ModelCostRule['method'] | null
@@ -49,6 +52,7 @@ export interface SupplierSummary {
 export type SupplierTab = 'accounts' | 'earnings' | 'withdrawals' | 'audit'
 export interface SupplierAudit { id: number; actor_id: number; supplier_id: number; action: string; resource_id: number; details: Record<string, unknown>; created_at: string }
 export interface SettlementSettings {
+  gift_percent: string
   wechat_oauth: boolean; wechat_bound: boolean
   hold_days: number; minimum_withdrawal: string; usd_cny: string
   fee_mode: 'fixed' | 'percent'; fee_value: string; revision: number; channels: string[]

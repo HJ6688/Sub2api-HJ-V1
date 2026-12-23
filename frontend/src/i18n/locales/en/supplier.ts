@@ -41,7 +41,7 @@ export default {
   "concurrency": "Concurrency",
   "priority": "Priority",
   "note": "Note / reason",
-  "terms": "Collected balance and deducted quota are shared after the model's native cost, operating cost or no deduction. Suppliers earn 70% of a positive shareable amount and the platform keeps 30%. Self-use, unpaid debt and losses earn no share.",
+  "terms": "Eligible balance and deducted quota are shared after the model's native cost, operating cost or no deduction. Suppliers earn 70% of a positive shareable amount and the platform keeps 30%. Self-use, unpaid debt and losses earn no share.",
   "amount": "Amount (USD billing units)",
   "payout": "Payout details",
   "payoutHint": "Earnings mature in {days} days. Minimum {minimum} USD. The rate and fee lock on submission. Approval initiates a transfer.",
@@ -161,7 +161,7 @@ export default {
   "costMode": "Share basis",
   "defaultCost": "Default",
   "costMethod": "Operating cost method",
-  "costIntro": "Models without a rule use C. Suppliers receive 70% of collected balance or deducted quota and the platform keeps 30%. Changes apply to future settlements only. Customer prices stay the same.",
+  "costIntro": "Models without a rule use C. Suppliers receive 70% of eligible revenue and the platform keeps 30%. Changes apply to future settlements only. Customer prices stay the same.",
   "configuredCosts": "Select rule",
   "newCost": "Add model rule",
   "modelMatch": "Enter the exact model name shown in Contributions. Matching uses the provider and case-sensitive model name. Wildcards are unsupported.",
@@ -194,5 +194,11 @@ export default {
   "imagePolicies": {
     "add": "Add token and image costs",
     "images_only": "Charge only for images when present"
-  }
+  },
+  "giftPercent": "Gift credit eligible for sharing (%)",
+  "giftHint": "Customers can spend gift credit in full. Charges use each balance proportionally. By default 0% of gifts count toward sharing. Updates apply to future settlements only.",
+  "giftCost": "Gift portion",
+  "giftApplied": "{rate}% eligible",
+  "gift_only": "Gift credit excluded",
+  "eligibleIncome": "Eligible income (USD)"
 }

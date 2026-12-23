@@ -104,7 +104,10 @@ func TestSupplierEndToEnd(t *testing.T) {
 		return id
 	}
 	newUser := func(name string) int64 {
-		return insert("INSERT INTO users(email,password_hash,balance) VALUES($1,'test-only',100)", name+"@example.invalid")
+		id := insert("INSERT INTO users(email,password_hash) VALUES($1,'test-only')", name+"@example.invalid")
+		_, e := db.Exec("UPDATE users SET balance=100,total_recharged=100 WHERE id=$1", id)
+		require.NoError(t, e)
+		return id
 	}
 	owner, actor, consumer := newUser("supplier"), newUser("operator"), newUser("customer")
 	gateway := &fakeGateway{}
@@ -293,6 +296,82 @@ func TestSupplierEndToEnd(t *testing.T) {
 	var noHold int
 	require.NoError(t, db.QueryRow("SELECT count(*) FROM hj_supplier_earnings WHERE request_id='batch-hold'").Scan(&noHold))
 	require.Zero(t, noHold)
+	t.Run("gift sources and pro rata spending", func(t *testing.T) {
+		buyer := insert("INSERT INTO users(email,password_hash,balance) VALUES('bonus@example.invalid','test-only',10)")
+		credit := func(query string, args ...any) {
+			t.Helper()
+			_, e := db.Exec(query, args...)
+			require.NoError(t, e)
+		}
+		assertGift := func(want string) {
+			t.Helper()
+			var value string
+			require.NoError(t, db.QueryRow("SELECT available::text FROM hj_supplier_gifts WHERE user_id=$1", buyer).Scan(&value))
+			require.Equal(t, want, value)
+		}
+		check := func(request, gift, income, share string) {
+			t.Helper()
+			var a, b, c string
+			require.NoError(t, db.QueryRow("SELECT gift_cost::text,eligible_income::text,amount::text FROM hj_supplier_earnings WHERE request_id=$1", request).Scan(&a, &b, &c))
+			require.Equal(t, []string{gift, income, share}, []string{a, b, c})
+		}
+		assertGift("10.00000000")
+		_, e := billing.Apply(ctx, cmd("signup-gift", 10, buyer))
+		require.NoError(t, e)
+		check("signup-gift", "10.00000000", "0.00000000", "0.00000000")
+		credit("UPDATE users SET balance=balance+4 WHERE id=$1", buyer)
+		credit("UPDATE users SET balance=balance+6,total_recharged=total_recharged+6 WHERE id=$1", buyer)
+		promo := insert("INSERT INTO promo_codes(code,bonus_amount) VALUES('gift-code',6)")
+		credit("INSERT INTO promo_code_usages(user_id,promo_code_id,bonus_amount) VALUES($1,$2,6)", buyer, promo)
+		credit("INSERT INTO payment_orders(user_id,amount,pay_amount,bonus_amount,recharge_code,expires_at,paid_at) VALUES($1,40,30,10,'paid-test',now(),now())", buyer)
+		code := insert("INSERT INTO redeem_codes(code,value) VALUES('paid-test',40)")
+		credit("UPDATE redeem_codes SET used_by=$1,status='used' WHERE id=$2", buyer, code)
+		credit("UPDATE users SET balance=balance+40,total_recharged=total_recharged+40 WHERE id=$1", buyer)
+		assertGift("20.00000000")
+		// A full-price code is not a gift. 20 out of 100 is promotional.
+		credit("UPDATE users SET balance=balance+50,total_recharged=total_recharged+50 WHERE id=$1", buyer)
+		first, second := cmd("mix-1", 10, buyer), cmd("mix-2", 20, buyer)
+		_, e = billing.ApplyBatch(ctx, []*service.UsageBillingCommand{first, second})
+		require.NoError(t, e)
+		assertGift("14.00000000")
+		check("mix-1", "2.00000000", "8.00000000", "5.60000000")
+		check("mix-2", "4.00000000", "16.00000000", "11.20000000")
+		res, e := billing.Apply(ctx, first)
+		require.NoError(t, e)
+		require.False(t, res.Applied)
+		assertGift("14.00000000")
+		img := &service.BatchImageBalanceHoldCommand{BatchID: "promo-images", UserID: buyer, APIKeyID: 99, HoldAmount: 20}
+		img.RequestID = service.BatchImageHoldRequestID(img.BatchID)
+		_, e = billing.ReserveBatchImageBalance(ctx, img)
+		require.NoError(t, e)
+		assertGift("10.00000000")
+		img.RequestID = service.BatchImageCaptureRequestID(img.BatchID)
+		img.ActualAmount = 10
+		img.SettledUsage = cmd(img.RequestID, 10, buyer)
+		_, e = billing.CaptureBatchImageBalance(ctx, img)
+		require.NoError(t, e)
+		check(img.RequestID, "2.00000000", "8.00000000", "5.60000000")
+		assertGift("12.00000000")
+		img = &service.BatchImageBalanceHoldCommand{BatchID: "promo-cancel", UserID: buyer, APIKeyID: 99, HoldAmount: 10}
+		img.RequestID = service.BatchImageHoldRequestID(img.BatchID)
+		_, e = billing.ReserveBatchImageBalance(ctx, img)
+		require.NoError(t, e)
+		assertGift("10.00000000")
+		img.RequestID = service.BatchImageReleaseRequestID(img.BatchID)
+		_, e = billing.ReleaseBatchImageBalance(ctx, img)
+		require.NoError(t, e)
+		assertGift("12.00000000")
+		policy, e := s.Settings(ctx)
+		require.NoError(t, e)
+		policy.GiftPercent = "101"
+		require.ErrorIs(t, s.SaveSettings(ctx, actor, policy), supplier.ErrInvalid)
+		policy.GiftPercent = "20"
+		require.NoError(t, s.SaveSettings(ctx, actor, policy))
+		_, e = billing.Apply(ctx, cmd("mix-3", 10, buyer))
+		require.NoError(t, e)
+		check("mix-3", "2.00000000", "8.40000000", "5.88000000")
+		check("mix-1", "2.00000000", "8.00000000", "5.60000000")
+	})
 	t.Run("model cost versions", func(t *testing.T) {
 		customer := newUser("model-cost")
 		// Fixtures with the pre-hj006 columns only must not inherit a later override.

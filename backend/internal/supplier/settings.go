@@ -8,6 +8,7 @@ import (
 )
 
 type Settings struct {
+	GiftPercent string   `json:"gift_percent"`
 	WechatOAuth bool     `json:"wechat_oauth"`
 	WechatBound bool     `json:"wechat_bound"`
 	HoldDays    int      `json:"hold_days"`
@@ -30,11 +31,11 @@ type settingsReader interface {
 
 func (s *Service) settings(ctx context.Context, q settingsReader, lock bool) (Settings, error) {
 	var v Settings
-	query := `SELECT hold_days,minimum_withdrawal::text,COALESCE(usd_cny::text,''),fee_mode,fee_value::text,revision FROM hj_supplier_settings WHERE singleton`
+	query := `SELECT hold_days,minimum_withdrawal::text,COALESCE(usd_cny::text,''),fee_mode,fee_value::text,revision,gift_percent::text FROM hj_supplier_settings WHERE singleton`
 	if lock {
 		query += " FOR SHARE"
 	}
-	err := q.QueryRowContext(ctx, query).Scan(&v.HoldDays, &v.Minimum, &v.Exchange, &v.FeeMode, &v.FeeValue, &v.Revision)
+	err := q.QueryRowContext(ctx, query).Scan(&v.HoldDays, &v.Minimum, &v.Exchange, &v.FeeMode, &v.FeeValue, &v.Revision, &v.GiftPercent)
 	v.Channels = []string{}
 	for name := range s.gateways {
 		v.Channels = append(v.Channels, name)
@@ -46,6 +47,16 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 	return s.settings(ctx, s.db, false)
 }
 func (s *Service) SaveSettings(ctx context.Context, actor int64, v Settings) error {
+	if v.GiftPercent == "" {
+		v.GiftPercent = "0"
+	}
+	if !amountPattern.MatchString(v.GiftPercent) {
+		return ErrInvalid
+	}
+	gift, err := decimal.NewFromString(v.GiftPercent)
+	if err != nil || gift.GreaterThan(decimal.NewFromInt(100)) {
+		return ErrInvalid
+	}
 	if v.HoldDays < 0 || v.HoldDays > 90 || (v.FeeMode != "fixed" && v.FeeMode != "percent") || !amountPattern.MatchString(v.FeeValue) {
 		return ErrInvalid
 	}
@@ -67,7 +78,7 @@ func (s *Service) SaveSettings(ctx context.Context, actor int64, v Settings) err
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `UPDATE hj_supplier_settings SET hold_days=$1,minimum_withdrawal=$2,usd_cny=NULLIF($3,'')::numeric,fee_mode=$4,fee_value=$5,revision=revision+1,updated_at=NOW() WHERE singleton AND revision=$6`, v.HoldDays, v.Minimum, v.Exchange, v.FeeMode, v.FeeValue, v.Revision)
+	res, err := tx.ExecContext(ctx, `UPDATE hj_supplier_settings SET hold_days=$1,minimum_withdrawal=$2,usd_cny=NULLIF($3,'')::numeric,fee_mode=$4,fee_value=$5,gift_percent=$7,revision=revision+1,updated_at=NOW() WHERE singleton AND revision=$6`, v.HoldDays, v.Minimum, v.Exchange, v.FeeMode, v.FeeValue, v.Revision, v.GiftPercent)
 	if err != nil {
 		return err
 	}

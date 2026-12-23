@@ -34,6 +34,12 @@
             <span v-if="row.cost_rule_id" class="text-xs text-gray-500"> #{{ row.cost_rule_id }}</span>
             <span v-else-if="row.basis === 'model_v2'"> · {{ t('supplier.defaultCost') }}</span>
           </template>
+          <template #cell-gift_cost="{ row }">
+            {{ row.gift_cost ?? '—' }}
+            <span v-if="Number(row.gift_cost) > 0" class="text-xs text-gray-500">
+              · {{ t('supplier.giftApplied', { rate: Number(row.gift_percent) }) }}
+            </span>
+          </template>
           <template #cell-cache_tokens="{ row }">
             {{ row.cache_tokens }}
             <div v-if="row.cache_read_tokens != null && row.cache_tokens" class="text-xs text-gray-500">
@@ -148,6 +154,10 @@
     <BaseDialog :show="dialog === 'settings'" :title="t('supplier.settings')" @close="closeDialog">
       <form v-if="settings" id="supplier-settings" class="space-y-4" @submit.prevent="saveSettings">
         <p class="text-xs text-gray-500">{{ t('supplier.terms') }}</p>
+        <label class="block text-sm">{{ t('supplier.giftPercent') }}
+          <input v-model.trim="settings.gift_percent" name="gift_percent" required inputmode="decimal" class="input mt-1" pattern="(100([.]0{1,8})?|(0|[1-9][0-9]?)([.][0-9]{1,8})?)" />
+        </label>
+        <p class="text-xs text-gray-500">{{ t('supplier.giftHint') }}</p>
         <label class="block text-sm">{{ t('supplier.holdDays') }}<input v-model.number="settings.hold_days" type="number" min="0" max="90" required class="input mt-1" /></label>
         <label class="block text-sm">{{ t('supplier.minimum') }}<input v-model="settings.minimum_withdrawal" required inputmode="decimal" class="input mt-1" /></label>
         <label class="block text-sm">{{ t('supplier.exchange') }}<input v-model="settings.usd_cny" inputmode="decimal" class="input mt-1" /></label>
@@ -257,12 +267,12 @@ const payoutDetails = ref('')
 const actionLabel = computed(() => t(`supplier.${({ paid: 'markPaid', rejectWithdrawal: 'reject' } as Record<string,string>)[action.value] || action.value}`))
 const columns = computed(() => {
   const keys = tab.value === 'accounts' ? ['id','name','platform','state','check_result','native_status','requests','tokens','earned','review_note']
-    : tab.value === 'earnings' ? ['id','account_name','platform','model','cost_mode','input_tokens','output_tokens','cache_tokens','image_count','balance_cost','collected_cost','subscription_cost','platform_cost','profit','amount','platform_share','exclusion','available_at']
+    : tab.value === 'earnings' ? ['id','account_name','platform','model','cost_mode','input_tokens','output_tokens','cache_tokens','image_count','balance_cost','collected_cost','gift_cost','subscription_cost','eligible_income','platform_cost','profit','amount','platform_share','exclusion','available_at']
     : tab.value === 'withdrawals' ? ['id','amount','channel','usd_cny','fee_cents','net_cents','state','payment_reference','note','created_at']
     : ['id','actor_id','supplier_id','action','resource_id','details','created_at']
   if (props.admin && tab.value !== 'audit') keys.splice(1, 0, 'supplier_id')
   if (tab.value !== 'audit') keys.push('actions')
-  const labels: Record<string,string> = { cost_mode:'costMode', collected_cost:'collected', check_result:'checkResult', image_count:'imageCount', fee_cents:'fee',net_cents:'net',usd_cny:'exchange',platform_cost:'cost',platform_share:'platformShare',native_status:'nativeStatus', review_note:'reviewNote', account_name:'name', supplier_id:'supplier', input_tokens:'input', output_tokens:'output', cache_tokens:'cache', balance_cost:'billed', subscription_cost:'subscriptionBilled', amount:tab.value==='earnings'?'earned':'amount', available_at:'maturity', payment_reference:'paymentReference', created_at:'createdAt', actor_id:'actor', resource_id:'resource' }
+  const labels: Record<string,string> = { cost_mode:'costMode', collected_cost:'collected', gift_cost:'giftCost', eligible_income:'eligibleIncome', check_result:'checkResult', image_count:'imageCount', fee_cents:'fee',net_cents:'net',usd_cny:'exchange',platform_cost:'cost',platform_share:'platformShare',native_status:'nativeStatus', review_note:'reviewNote', account_name:'name', supplier_id:'supplier', input_tokens:'input', output_tokens:'output', cache_tokens:'cache', balance_cost:'billed', subscription_cost:'subscriptionBilled', amount:tab.value==='earnings'?'earned':'amount', available_at:'maturity', payment_reference:'paymentReference', created_at:'createdAt', actor_id:'actor', resource_id:'resource' }
   return keys.map(key => ({ key, label: t(`supplier.${labels[key] || key}`) }))
 })
 function date(value: string) { return value ? new Date(value).toLocaleString() : '—' }

@@ -14,6 +14,7 @@ import (
 // Use one SQL statement per native billing transaction, including batch lanes.
 // No user ID, customer key or request content is returned by supplier views.
 type billingRow struct {
+	Seq          int      `json:"seq"`
 	Account      int64    `json:"account"`
 	Request      string   `json:"request"`
 	Key          int64    `json:"key_id"`
@@ -39,7 +40,7 @@ func Accrue(ctx context.Context, tx *sql.Tx, cmds []*service.UsageBillingCommand
 		if result == nil || !result.Applied || outcomes[i].Err != nil {
 			continue
 		}
-		r := billingRow{Account: c.AccountID, Request: c.RequestID, Key: c.APIKeyID, Customer: c.UserID, Model: c.Model, Input: max(0, c.InputTokens),
+		r := billingRow{Seq: i, Account: c.AccountID, Request: c.RequestID, Key: c.APIKeyID, Customer: c.UserID, Model: c.Model, Input: max(0, c.InputTokens),
 			Output: max(0, c.OutputTokens), CacheRead: max(0, c.CacheReadTokens), CacheWrite: max(0, c.CacheCreationTokens), Images: max(0, c.ImageCount), Balance: math.Max(0, c.BalanceCost)}
 		if c.AccountStatsCostUSD != nil {
 			cost := *c.AccountStatsCostUSD
@@ -66,8 +67,21 @@ func Accrue(ctx context.Context, tx *sql.Tx, cmds []*service.UsageBillingCommand
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `WITH priced AS (
- SELECT x.*,h.supplier_id,h.id hosting_id,s.hold_days,r.id rule_id,
+	_, err = tx.ExecContext(ctx, `WITH usage_rows AS (
+ SELECT x.*,COALESCE(g.debit_gift,0) AS debit,
+ sum(x.collected) OVER (PARTITION BY x.customer ORDER BY x.seq ROWS UNBOUNDED PRECEDING) running,
+ sum(x.collected) OVER (PARTITION BY x.customer) total
+ FROM jsonb_to_recordset($1::jsonb) AS x(seq integer,account bigint, request text,key_id bigint,customer bigint,
+ model text,inputs bigint,outputs bigint,cache_read bigint,cache_write bigint,images integer,
+ balance numeric,collected numeric,subscription numeric,cost numeric)
+ LEFT JOIN hj_supplier_gifts g ON g.user_id=x.customer AND g.debit_tx=txid_current()
+ ), allocated AS (
+ SELECT u.*,CASE WHEN total>0 AND debit>0 THEN
+   round(debit*running/total,8)-round(debit*(running-collected)/total,8)
+ ELSE 0 END gift FROM usage_rows u
+ ), priced AS (
+ SELECT x.*,h.supplier_id,h.id hosting_id,s.hold_days,s.gift_percent,r.id rule_id,
+ x.collected+x.subscription-x.gift+round(x.gift*s.gift_percent*0.01,8) AS eligible,
  CASE WHEN r.mode='native' THEN x.cost
       WHEN r.mode='operating' THEN round(CASE r.method
         WHEN 'usage' THEN x.images*r.image_each + CASE
@@ -79,14 +93,12 @@ func Accrue(ctx context.Context, tx *sql.Tx, cmds []*service.UsageBillingCommand
         WHEN 'percent' THEN (x.collected+x.subscription)*r.value*0.01
       END,8)
       ELSE 0 END AS deduction
- FROM jsonb_to_recordset($1::jsonb) AS x(account bigint, request text,key_id bigint,customer bigint,
- model text,inputs bigint,outputs bigint,cache_read bigint,cache_write bigint,images integer,
- balance numeric,collected numeric,subscription numeric,cost numeric)
+ FROM allocated x
  JOIN hj_supplier_accounts h ON h.account_id=x.account AND h.activated_at IS NOT NULL
  LEFT JOIN hj_supplier_model_costs r ON r.platform=h.platform AND r.model=btrim(x.model) AND r.active
  CROSS JOIN hj_supplier_settings s
  ), bill AS (
- SELECT *,round(collected+subscription-deduction,8) AS profit FROM priced
+ SELECT *,round(eligible-deduction,8) AS profit FROM priced
  ), split AS (
  SELECT *,CASE WHEN supplier_id=customer OR profit IS NULL OR profit<=0 THEN 0
  ELSE trunc(profit*$2::numeric/10000,8) END AS earned FROM bill
@@ -94,12 +106,13 @@ func Accrue(ctx context.Context, tx *sql.Tx, cmds []*service.UsageBillingCommand
  INSERT INTO hj_supplier_earnings
  (supplier_id,hosting_id,account_id,request_id,api_key_id,model,input_tokens,output_tokens,cache_tokens,image_count,
  balance_cost,subscription_cost,collected_cost,share_bps,subscription_share_bps,platform_cost,profit,platform_share,basis,
- amount,exclusion,available_at,cost_rule_id,native_cost,cache_read_tokens,cache_write_tokens)
+ amount,exclusion,available_at,cost_rule_id,native_cost,cache_read_tokens,cache_write_tokens,gift_cost,gift_percent,eligible_income)
  SELECT supplier_id,hosting_id,account,request,key_id,model,inputs,outputs,cache_read+cache_write,images,balance,subscription,collected,
  $2,$2,deduction,profit,profit-earned,'model_v2',earned,
  CASE WHEN supplier_id=customer THEN 'self_usage' WHEN deduction IS NULL THEN 'missing_cost'
- WHEN balance>collected THEN 'uncollected_debt' WHEN profit<=0 THEN 'no_profit' ELSE '' END,
- NOW()+make_interval(days=>hold_days),rule_id,cost,cache_read,cache_write
+ WHEN balance>collected THEN 'uncollected_debt'
+ WHEN gift>0 AND eligible=0 THEN 'gift_only' WHEN profit<=0 THEN 'no_profit' ELSE '' END,
+ NOW()+make_interval(days=>hold_days),rule_id,cost,cache_read,cache_write,gift,gift_percent,eligible
  FROM split ON CONFLICT (request_id,api_key_id) DO NOTHING`, string(raw), SupplierBPS)
 	return err
 }
