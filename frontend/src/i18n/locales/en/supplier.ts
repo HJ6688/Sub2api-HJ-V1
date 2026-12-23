@@ -177,7 +177,7 @@ export default {
     "fixed": "Fixed cost per request",
     "percent": "Percentage of amount collected"
   },
-  "usageCostHint": "All costs are added and deducted once. Price tokens per million and images per successful generation. Enter 0 for unused components.",
+  "usageCostHint": "Requests without images use token rates. Cache rates default to zero. Image-only pricing excludes all token costs when images are generated.",
   "costUnits": {
     "input_per_million": "Input (USD / million tokens)",
     "output_per_million": "Output (USD / million tokens)",
@@ -189,5 +189,10 @@ export default {
   },
   "rateFormat": "Use a nonnegative number with up to 12 integer digits and 8 decimal places. Percentages cannot exceed 100.",
   "resetCost": "Restore default C",
-  "resetCostHint": "Remove the rule for {model} on {platform}? Future settlements will use C. Posted earnings remain unchanged."
+  "resetCostHint": "Remove the rule for {model} on {platform}? Future settlements will use C. Posted earnings remain unchanged.",
+  "imagePolicy": "Mixed request pricing",
+  "imagePolicies": {
+    "add": "Add token and image costs",
+    "images_only": "Charge only for images when present"
+  }
 }

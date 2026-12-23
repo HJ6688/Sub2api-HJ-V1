@@ -28,6 +28,9 @@
           <template #cell-cost_mode="{ row }">
             {{ t(`supplier.costModes.${row.cost_mode}`) }}
             <span v-if="row.cost_method"> · {{ t(`supplier.costMethods.${row.cost_method}`) }}</span>
+            <div v-if="row.cost_method === 'usage' && row.image_count > 0" class="text-xs text-gray-500">
+              {{ t('supplier.imagePolicies.' + row.image_policy) }}
+            </div>
             <span v-if="row.cost_rule_id" class="text-xs text-gray-500"> #{{ row.cost_rule_id }}</span>
             <span v-else-if="row.basis === 'model_v2'"> · {{ t('supplier.defaultCost') }}</span>
           </template>

@@ -177,7 +177,7 @@ export default {
     "fixed": "每次请求固定金额",
     "percent": "按实扣金额比例"
   },
-  "usageCostHint": "各项成本相加后扣除一次。Token 按每百万个计价，图片按成功生成的张数计价。不收取的项目请填 0。",
+  "usageCostHint": "未生成图片时按 Token 计价。缓存读写单价默认 0。选择只计图片后，有成功图片的请求不计任何 Token 成本。",
   "costUnits": {
     "input_per_million": "输入（USD / 百万 Token）",
     "output_per_million": "输出（USD / 百万 Token）",
@@ -189,5 +189,10 @@ export default {
   },
   "rateFormat": "请填写非负数字，整数最多 12 位，小数最多 8 位，百分比不能超过 100。",
   "resetCost": "恢复默认 C",
-  "resetCostHint": "确认移除 {platform} 的 {model} 专属规则？后续按默认 C 分成，已入账收益保持不变。"
+  "resetCostHint": "确认移除 {platform} 的 {model} 专属规则？后续按默认 C 分成，已入账收益保持不变。",
+  "imagePolicy": "混合请求计价",
+  "imagePolicies": {
+    "add": "Token 和图片成本相加",
+    "images_only": "有成功图片时只计图片"
+  }
 }

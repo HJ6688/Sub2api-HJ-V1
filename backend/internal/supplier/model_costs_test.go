@@ -20,6 +20,7 @@ func TestSupplierModelCostValidation(t *testing.T) {
 		{"wildcard", func(r *ModelCostRule) { r.Model = "example-*" }},
 		{"control", func(r *ModelCostRule) { r.Model = "ex\nample" }},
 		{"bad mode", func(r *ModelCostRule) { r.Mode = "override" }},
+		{"bad mixed policy", func(r *ModelCostRule) { r.ImagePolicy = "unpriced" }},
 		{"bad method", func(r *ModelCostRule) { r.Method = "" }},
 		{"negative", func(r *ModelCostRule) { r.ImageEach = "-1" }},
 		{"over precision", func(r *ModelCostRule) { r.OutputPerMillion = "0.000000001" }},

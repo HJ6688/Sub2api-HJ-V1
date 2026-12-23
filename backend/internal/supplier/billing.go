@@ -70,9 +70,11 @@ func Accrue(ctx context.Context, tx *sql.Tx, cmds []*service.UsageBillingCommand
  SELECT x.*,h.supplier_id,h.id hosting_id,s.hold_days,r.id rule_id,
  CASE WHEN r.mode='native' THEN x.cost
       WHEN r.mode='operating' THEN round(CASE r.method
-        WHEN 'usage' THEN (x.inputs*r.input_per_million + x.outputs*r.output_per_million
+        WHEN 'usage' THEN x.images*r.image_each + CASE
+          WHEN x.images>0 AND r.image_policy='images_only' THEN 0
+          ELSE (x.inputs*r.input_per_million + x.outputs*r.output_per_million
           + x.cache_read*r.cache_read_per_million + x.cache_write*r.cache_write_per_million) * 0.000001
-          + x.images*r.image_each
+          END
         WHEN 'fixed' THEN r.value
         WHEN 'percent' THEN (x.collected+x.subscription)*r.value*0.01
       END,8)

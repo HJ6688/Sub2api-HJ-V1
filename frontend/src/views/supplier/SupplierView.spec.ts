@@ -87,6 +87,8 @@ describe('supplier workflows',()=>{
     await form.get('[name="model"]').setValue('  example-x  ')
     await form.get('[name="platform"]').setValue('gemini')
     await form.get('[name="mode"]').setValue('operating')
+    expect((form.get('[name="image_policy"]').element as HTMLSelectElement).value).toBe('add')
+    await form.get('[name="image_policy"]').setValue('images_only')
     await form.get('[name="input_per_million"]').setValue('2')
     await form.get('[name="output_per_million"]').setValue('4')
     await form.get('[name="image_each"]').setValue('-1')
@@ -98,7 +100,7 @@ describe('supplier workflows',()=>{
     await form.trigger('submit')
     await flushPromises()
     expect(api.mutate).toHaveBeenCalledWith(true, 'model-costs', {
-      id: 0, model: 'example-x', platform: 'gemini', mode: 'operating', method: 'usage',
+      id: 0, model: 'example-x', platform: 'gemini', mode: 'operating', method: 'usage', image_policy: 'images_only',
       input_per_million: '2', output_per_million: '4', cache_read_per_million: '1',
       cache_write_per_million: '2', image_each: '0.25', value: '0'
     })
@@ -106,7 +108,7 @@ describe('supplier workflows',()=>{
 
   it('guards duplicate rules, versioned edits and explicit reset to C', async () => {
     const existing = {
-      id: 33, platform: 'openai', model: 'example', mode: 'native', method: '', value: '0',
+      id: 33, platform: 'openai', model: 'example', mode: 'native', method: '', value: '0', image_policy: 'add',
       input_per_million: '0', output_per_million: '0', image_each: '0',
       cache_read_per_million: '0', cache_write_per_million: '0'
     }

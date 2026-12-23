@@ -353,6 +353,21 @@ func TestSupplierEndToEnd(t *testing.T) {
 		var balance string
 		require.NoError(t, db.QueryRow("SELECT round(balance,8)::text FROM users WHERE id=$1", customer).Scan(&balance))
 		require.Equal(t, "70.00000000", balance)
+		rule.ImagePolicy = "images_only"
+		require.NoError(t, s.SaveModelCost(ctx, actor, rule))
+		rule.ID = version()
+		imageUser := newUser("image-policy")
+		imageOrder := *usage
+		imageOrder.UserID, imageOrder.RequestID = imageUser, "image-policy"
+		_, e = billing.Apply(ctx, &imageOrder)
+		require.NoError(t, e)
+		expect("image-policy", "0.50000000", "6.65000000", "2.85000000")
+		tokenOrder := *usage
+		tokenOrder.UserID, tokenOrder.RequestID, tokenOrder.ImageCount = imageUser, "token-policy", 0
+		_, e = billing.Apply(ctx, &tokenOrder)
+		require.NoError(t, e)
+		expect("token-policy", "0.50000000", "6.65000000", "2.85000000")
+		expect("mixed-usage", "1.00000000", "6.30000000", "2.70000000")
 		rule.Method, rule.Value = "fixed", "12"
 		require.NoError(t, s.SaveModelCost(ctx, actor, rule))
 		require.ErrorIs(t, s.SaveModelCost(ctx, actor, rule), supplier.ErrConflict)
@@ -409,6 +424,7 @@ func TestSupplierEndToEnd(t *testing.T) {
 				found = true
 				require.Equal(t, "operating", entry["cost_mode"])
 				require.Equal(t, "usage", entry["cost_method"])
+				require.Equal(t, "add", entry["image_policy"])
 				require.Equal(t, float64(75000), entry["cache_tokens"])
 				require.Equal(t, float64(50000), entry["cache_read_tokens"])
 				require.Equal(t, float64(25000), entry["cache_write_tokens"])

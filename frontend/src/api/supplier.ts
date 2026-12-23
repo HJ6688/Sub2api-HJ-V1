@@ -12,6 +12,7 @@ export interface ModelCostRule {
   platform: HostingAccount['platform']
   model: string
   mode: 'native' | 'operating' | 'gross'
+  image_policy: 'add' | 'images_only'
   method: 'usage' | 'fixed' | 'percent' | ''
   value: string
   input_per_million: string
@@ -26,6 +27,7 @@ export interface Earning {
   cost_rule_id: number | null
   cost_mode: ModelCostRule['mode'] | 'legacy'
   cost_method: ModelCostRule['method'] | null
+  image_policy: ModelCostRule['image_policy'] | null
   cache_read_tokens: number | null
   cache_write_tokens: number | null
   id: number; supplier_id: number; hosting_id: number; account_name: string; model: string

@@ -40,6 +40,13 @@
             </select>
           </label>
           <template v-if="form.method === 'usage'">
+            <label class="block text-sm">
+              {{ t('supplier.imagePolicy') }}
+              <select v-model="form.image_policy" name="image_policy" class="input mt-1">
+                <option value="add">{{ t('supplier.imagePolicies.add') }}</option>
+                <option value="images_only">{{ t('supplier.imagePolicies.images_only') }}</option>
+              </select>
+            </label>
             <p class="text-xs text-gray-500 dark:text-dark-400">{{ t('supplier.usageCostHint') }}</p>
             <div class="grid gap-4 sm:grid-cols-2">
               <label v-for="key in fields" :key="key" class="block text-sm">
@@ -97,7 +104,7 @@ const resetting = ref(false)
 function draft(rule?: ModelCostRule): ModelCostRule {
   if (rule) return { ...rule, method: rule.method || 'usage' }
   return {
-    id: 0, platform: 'openai', model: '', mode: 'gross', method: 'usage', value: '0',
+    id: 0, platform: 'openai', model: '', mode: 'gross', method: 'usage', image_policy: 'add', value: '0',
     input_per_million: '0', output_per_million: '0', cache_read_per_million: '0',
     cache_write_per_million: '0', image_each: '0'
   }
@@ -138,7 +145,10 @@ function save() {
   } else if (!validation.value) {
     const result = { ...form.value }
     if (result.mode !== 'operating') result.method = ''
-    if (result.method !== 'usage') fields.forEach(key => { result[key] = '0' })
+    if (result.method !== 'usage') {
+      result.image_policy = 'add'
+      fields.forEach(key => { result[key] = '0' })
+    }
     if (!result.method || result.method === 'usage') result.value = '0'
     emit('save', result)
   }

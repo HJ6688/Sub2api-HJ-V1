@@ -352,7 +352,7 @@ func (s *Service) Accounts(ctx context.Context, owner int64, admin bool, limit, 
 func (s *Service) Earnings(ctx context.Context, owner int64, admin bool, limit, offset int) ([]map[string]any, error) {
 	return queryJSON(ctx, s.db, `SELECT jsonb_build_object('id',e.id,'supplier_id',e.supplier_id,'hosting_id',e.hosting_id,
       'account_name',h.name,'platform',h.platform,'model',e.model,
-      'cost_rule_id',e.cost_rule_id,'cost_method',r.method,
+      'cost_rule_id',e.cost_rule_id,'cost_method',r.method,'image_policy',r.image_policy,
       'cost_mode',CASE e.basis WHEN 'model_v2' THEN COALESCE(r.mode,'gross')
           WHEN 'profit_v1' THEN 'native' ELSE 'legacy' END,
       'cache_read_tokens',e.cache_read_tokens,'cache_write_tokens',e.cache_write_tokens,
